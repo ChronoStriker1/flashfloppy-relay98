@@ -46,6 +46,9 @@ with stock v3.42 in the drive:
 | 1, 75, 76, as 1.2 MB images | 90h | Yes | Not tried |
 | 0, unformatted | Both | No, E0h | Not tried |
 
+A reset with this disk in the drive went on to the CF card by itself and reached
+the library after 47 seconds, against 35 to 36 with an empty drive.
+
 ## Testing the data rates on stock firmware
 
 `scripts/rate_disk.py` turns a safe startup disk into one that also tests data

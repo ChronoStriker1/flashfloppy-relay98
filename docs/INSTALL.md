@@ -71,7 +71,7 @@ inside itself are read by v3.42, v3.44 and this build alike.
 | `E03`, `E04` | The file is damaged or for another chip. Copy it again |
 | `E05` | Writing failed. Repeat the update |
 | `FF Update Flash` at every power-on | The main firmware is missing, after an interrupted update. Put one good `.upd` on the stick, press both buttons together and let go |
-| Nothing works after the update | Hold both buttons at power-on as in step 3. This never depends on the main firmware |
+| Nothing works after the update, or the display stays dark because the power went off during `PRG` | Hold both buttons at power-on as in step 3. This never depends on the main firmware |
 
 After an error, press both buttons to try again.
 
