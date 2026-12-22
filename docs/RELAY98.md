@@ -7,6 +7,11 @@ the v3.44 release it has unit tests, an emulator of the whole drive (`ffemu`)
 and more free flash, and all three were needed for this work. The official
 v3.44 and v3.42 files are the fallback.
 
+Upstream itself changed the order of images after v3.44: by name without the
+extension, then by extension. `00SAFE.HDM` now comes before `00SAFE.blank.img`,
+and v3.42 has them the other way round. Slot numbers from v3.42 may therefore
+mean another image. Selecting by name is not affected.
+
 ## Changes
 
 | Change | Where | Behaviour without a host that uses it |
@@ -48,6 +53,26 @@ with stock v3.42 in the drive:
 
 A reset with this disk in the drive went on to the CF card by itself and reached
 the library after 47 seconds, against 35 to 36 with an empty drive.
+
+### r98-1 on the real machine
+
+Installed and tested on 22 December 2026, in a GoTEK SFR1M44-U100 with an
+AT32F415 and a 128x32 OLED:
+
+| Check | Result |
+|---|---|
+| Cold start with the stick in | Reaches the library in the same time as with v3.42 |
+| The cylinders in the table above, reading | Same as with v3.42 |
+| Direct Access in mode 90h at `da-rate = 500` | Answers at the first read, every time |
+| First command after leaving Direct Access | 60h, not ready, once. The next one works |
+| LIST | All names and sizes right |
+| SELECT of an HDM and of an IMG with `IMG.CFG` | Mounted, contents right |
+| EJECT | Cylinders 0 and 1 give E0h, and the drive stays ready |
+| INSERT | The image is back, contents right |
+| Stock commands: list and select by name | Work, 12 to 19 seconds each with the Relay98 client |
+
+Not tested on the machine yet: a reset under r98-1, a reset while ejected,
+uploads, idle eject, RESCAN, D88 images and Windows 98.
 
 ## Testing the data rates on stock firmware
 
