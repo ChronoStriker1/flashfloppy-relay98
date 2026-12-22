@@ -46,7 +46,12 @@ SECTIONS
     . = . + 512;
     _irq_stacktop = .;
     _thread_stackbottom = .;
+#if TARGET == TARGET_shugart
+    /* Direct Access runs file operations from within a mounted image. */
+    . = . + 1536;
+#else
     . = . + 1024;
+#endif
     _thread_stacktop = .;
     _sbss = .;
     *(.bss)

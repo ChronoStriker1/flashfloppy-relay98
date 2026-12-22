@@ -34,6 +34,14 @@ Its controller reads double density at 300 kbps, by the measured step times.
 | `dd-rate` | `300` | 640 kB and 720 kB images are unreadable at 250 |
 | `da-rate` | `500`, or `300` | Images at 500 are proven to read on this machine. 300 suits software that uses the double-density mode |
 
+## Memory
+
+The main stack is 1536 bytes, not 1024. Direct Access runs file operations from
+deep inside the drive code, and the worst case found by analysing the compiled
+program is 1272 bytes, plus 32 for an interrupt. With 32 kB of RAM this leaves
+12.5 kB for image buffers. An image in more than about 290 fragments on the
+stick no longer mounts on such a drive. Stock mounts up to about 354.
+
 ## D88 notes
 
 - Sectors with a deleted mark, a bad ID or data checksum, an unusual ID, a
