@@ -12,6 +12,9 @@ bootloader, stays as it is. That is what makes going back possible.
    stick. Copy the official `FF_Gotek-3.42.upd` there as well. It is only for
    going back. The drive takes the file whose name starts with `flashfloppy-`
    first, and there must be only one of those.
+   **Check that these two are the only `.upd` files in the top folder.** Delete
+   any others, such as those of 3.44. Names that start with `._`, which a Mac
+   adds, do not count.
 2. Switch the PC off. Put the stick in the Gotek.
 3. Hold both Gotek buttons down, and switch the PC on while holding them.
 4. When the display shows `FF Update Flash`, let go of both buttons.
@@ -33,8 +36,9 @@ If the drive has a knob, pressing the knob counts as both buttons.
 
 ## Go back to the official firmware
 
-1. On a computer, delete `flashfloppy-r98-1.upd` from the stick and leave
-   `FF_Gotek-3.42.upd` there.
+1. On a computer, **check again that the top folder has only those two `.upd`
+   files.** Then delete `flashfloppy-r98-1.upd` and leave `FF_Gotek-3.42.upd`
+   there. If a `flashfloppy-3.44.upd` is left, the drive installs 3.44 instead.
 2. Do steps 2 to 5 above again.
 
 Any official file from the FlashFloppy downloads page works in the same way.
@@ -46,7 +50,7 @@ inside itself are read by v3.42, v3.44 and this build alike.
 | What you see | What to do |
 |---|---|
 | `E01` | The `.upd` file is not on the stick, or not in the top folder |
-| `E02` | There is more than one file whose name starts with `flashfloppy-`, or with `FF_Gotek` if there is none of the first kind. Leave only one |
+| `E02` | There is more than one file whose name starts with `flashfloppy-`, or with `FF_Gotek` if there is none of the first kind. Leave only one. The drive has changed nothing |
 | `E03`, `E04` | The file is damaged or for another chip. Copy it again |
 | `E05` | Writing failed. Repeat the update |
 | `FF Update Flash` at every power-on | The main firmware is missing, after an interrupted update. Put one good `.upd` on the stick, press both buttons together and let go |
