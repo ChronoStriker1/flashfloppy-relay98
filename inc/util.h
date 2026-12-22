@@ -114,6 +114,7 @@ void console_crash_on_input(void);
 
 /* CRC-CCITT */
 uint16_t crc16_ccitt(const void *buf, size_t len, uint16_t crc);
+uint32_t crc32_ieee(const void *buf, size_t len, uint32_t crc);
 
 /* Display setup and identification. */
 void display_init(void);
@@ -158,7 +159,7 @@ bool_t usbh_msc_inserted(void);
 /* Navigation/UI frontend */
 uint16_t get_slot_nr(void);
 bool_t set_slot_nr(uint16_t slot_nr);
-void set_slot_name(const char *name);
+bool_t set_slot_name(const char *name);
 bool_t get_img_cfg(struct slot *slot);
 void IRQ_rotary(void);
 

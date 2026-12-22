@@ -383,8 +383,48 @@ bool_t set_slot_nr(uint16_t slot_nr)
     return FALSE;
 }
 
-void set_slot_name(const char *name)
+bool_t set_slot_name(const char *name)
 {
+    return TRUE;
+}
+
+bool_t is_artery_mcu;
+struct da_host da_host;
+
+void da_host_status(struct da_ext_status *st)
+{
+    st->state |= da_host.state;
+}
+
+uint8_t da_host_request(uint8_t req, uint8_t flags, uint16_t idle_secs)
+{
+    da_host.req = req;
+    da_host.flags = flags;
+    da_host.idle_secs = idle_secs;
+    return da_host.result;
+}
+
+uint8_t da_host_select(struct da_scratch *s, char *path, uint8_t flags,
+                       uint16_t idle_secs)
+{
+    snprintf(da_host.path, sizeof(da_host.path), "%s", path);
+    return da_host_request(DA_REQ_insert, flags, idle_secs);
+}
+
+uint8_t da_host_path(struct da_scratch *s)
+{
+    strcpy((char *)s->window, da_host.path);
+    return da_host.result;
+}
+
+bool_t da_host_mountable(FILINFO *info)
+{
+    return image_valid(info);
+}
+
+void da_host_files_changed(void)
+{
+    da_host.nr_changes++;
 }
 
 /*

@@ -422,6 +422,36 @@ static bool read_line(char *line, size_t size)
     return n != 0;
 }
 
+/* A sector of the Direct Access track, read and printed, or written with
+ * the bytes @hex, then zeros. */
+static void da_transfer(bool write, unsigned int sector, const char *hex)
+{
+    static unsigned char buf[512];
+    unsigned int i, b;
+    uint64_t end = emu_time_ns() + 3000000000u;
+    int rc, n;
+
+    memset(buf, 0, sizeof(buf));
+    for (i = 0; write && (i < sizeof(buf))
+             && (sscanf(hex, "%2x%n", &b, &n) == 1); i++, hex += n)
+        buf[i] = b;
+    emu_da_start(write, sector, buf);
+    while (((rc = emu_da_poll()) == EMU_DA_busy) && (emu_time_ns() < end))
+        run_for(5);
+    printf("da %s %u: ", write ? "write" : "read", sector);
+    if (rc != EMU_DA_ok) {
+        printf("%s\n", (rc == EMU_DA_none) ? "no sector" : "no answer");
+        return;
+    }
+    if (write) {
+        printf("ok\n");
+        return;
+    }
+    for (i = 0; i < sizeof(buf); i++)
+        printf("%02x", buf[i]);
+    printf("\n");
+}
+
 /* What each option takes, a line each: its name, its kind, and its names
  * and its flags after `+`, as the Flash mem dialog offers them. */
 static void print_options(void)
@@ -452,7 +482,7 @@ static void print_options(void)
 
 static void *script_thread(void *arg_sleep_ms)
 {
-    char line[512], arg[64];
+    char line[2048], arg[64];
     unsigned int i, ms = (uintptr_t)arg_sleep_ms;
     int n;
 
@@ -497,6 +527,9 @@ static void *script_thread(void *arg_sleep_ms)
                 continue;
             }
             ui_usb_set_fat16(!strcmp(arg, "fat16"));
+        } else if ((sscanf(line, "da %63s %u %n", arg, &i, &n) == 2)
+                   && (!strcmp(arg, "read") || !strcmp(arg, "write"))) {
+            da_transfer(!strcmp(arg, "write"), i, line + n);
         } else if (!strcmp(line, "dump")) {
             dump_display();
         } else if (!strcmp(line, "osd")) {

@@ -218,7 +218,7 @@ void image_open(struct image *im, struct slot *slot, DWORD *cltbl)
     for (type = &image_type[0]; type->open != NULL; type++)
         if (image_type_is(type, ext))
             break;
-    hint = type->open;
+    hint = (slot->firstCluster == ~0u) ? NULL : type->open;
 
     /* Apply host-specific overrides to the hint. */
     switch (ff_cfg.host) {

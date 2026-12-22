@@ -153,6 +153,14 @@ void emu_fdd_status(unsigned int *cyl, unsigned int *side, int *sel,
 /* The image mounted, for the IMG.CFG window: its name without its
  * extension, the extension, and its size in bytes; FALSE if none is. */
 int emu_fdd_image(const char **name, const char **type, unsigned int *size);
+/* The host computer reads a sector of the Direct Access track into @buf of
+ * 512 bytes, or writes it: begins the transfer, which the firmware's main
+ * loop makes, then tells how it went: EMU_DA_busy until it is made. */
+#define EMU_DA_busy 0
+#define EMU_DA_ok   1
+#define EMU_DA_none 2 /* the head is not there, or finds no such sector */
+void emu_da_start(int write, unsigned int sector, unsigned char *buf);
+int emu_da_poll(void);
 unsigned int emu_arena_used(void);
 unsigned int emu_arena_size(void);
 

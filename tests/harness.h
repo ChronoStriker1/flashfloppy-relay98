@@ -71,6 +71,15 @@ bool_t log_has(const char *s);
 
 uint32_t crc32(const void *buf, uint32_t len);
 
+/* What the Direct Access track asked of the user interface, src/main.c, and
+ * what that answers. */
+extern struct da_host {
+    uint8_t state, result, req, flags;
+    uint16_t idle_secs;
+    unsigned int nr_changes;
+    char path[256];
+} da_host;
+
 /* Bit @i of @p, MSB first. */
 unsigned int bit_get(const uint8_t *p, uint32_t i);
 /* The @nr_bits bits of @src from bit @start on, around its end. */

@@ -1089,11 +1089,129 @@ void floppy_cancel(void)
     fw_floppy_cancel();
 }
 
+/* The transfer asked for on the Direct Access track, whose bit cells the
+ * firmware's image code makes and takes as from the floppy interface. */
+extern struct image *fw_image;
+static volatile int da_state = EMU_DA_none;
+static int da_write;
+static unsigned int da_sector;
+static unsigned char *da_buf;
+
+void emu_da_start(int write, unsigned int sector, unsigned char *buf)
+{
+    da_write = write;
+    da_sector = sector;
+    da_buf = buf;
+    __sync_synchronize();
+    da_state = EMU_DA_busy;
+}
+
+int emu_da_poll(void)
+{
+    return da_state;
+}
+
+#if TARGET == TARGET_shugart
+#define DA_MAX_CELLS (16*1024)
+static uint16_t da_cells[DA_MAX_CELLS];
+
+static uint32_t da_find(unsigned int nr, uint8_t mark, uint32_t from)
+{
+    uint32_t i;
+    for (i = from; i + 8 < nr; i++)
+        if ((da_cells[i] == htobe16(0x4489))
+            && (da_cells[i+1] == htobe16(0x4489))
+            && (da_cells[i+2] == htobe16(0x4489))
+            && (mfmtobin(da_cells[i+3]) == mark))
+            return i + 4;
+    return 0;
+}
+
+static bool_t da_serve(struct image *im)
+{
+    struct image_buf *bc = &im->bufs.read_bc, *wr = &im->bufs.write_bc;
+    uint16_t *ring = bc->p, *out = wr->p;
+    unsigned int nr = 0, len, i, track = im->cur_track, pr = 0;
+    uint32_t start = 0, pos = 0;
+    uint8_t field[4 + 512 + 2] = { 0xa1, 0xa1, 0xa1, 0xfb };
+    struct write *write;
+    uint16_t crc, x;
+
+    if ((im->sync != SYNC_mfm) || image_setup_track(im, track, &start))
+        return FALSE;
+    len = min_t(unsigned int, im->tracklen_bc / 16, DA_MAX_CELLS);
+    while (nr < len) {
+        for (; (bc->cons != bc->prod) && (nr < len); bc->cons += 16)
+            da_cells[nr++] = ring[(bc->cons / 16) & (bc->len/2 - 1)];
+        image_read_track(im);
+    }
+    do {
+        if ((pos = da_find(nr, 0xfe, pos)) == 0)
+            return FALSE;
+    } while (mfmtobin(da_cells[pos + 2]) != da_sector);
+    if ((pos = da_find(nr, 0xfb, pos)) == 0)
+        return FALSE;
+
+    if (!da_write) {
+        for (i = 0; i < 512; i++)
+            da_buf[i] = mfmtobin(da_cells[pos + i]);
+        image_setup_track(im, track, &start);
+        return TRUE;
+    }
+
+    memcpy(&field[4], da_buf, 512);
+    crc = crc16_ccitt(field, 4 + 512, 0xffff);
+    field[516] = crc >> 8;
+    field[517] = crc;
+    wr->cons = wr->prod = 0;
+    for (i = 0; i < 4 + 512 + 2 + 20; i++) {
+        x = (i < 3) ? 0x4489 : bintomfm((i < 518) ? field[i] : 0x4e);
+        out[(wr->prod / 16) & (wr->len/2 - 1)] = htobe16(x & ~(pr << 15));
+        pr = x & 1;
+        wr->prod += 16;
+    }
+    im->wr_cons = im->wr_bc;
+    write = get_write(im, im->wr_cons);
+    write->start = (pos - 4) * 16 * im->write_bc_ticks;
+    write->bc_end = wr->prod;
+    write->track = track;
+    im->wr_bc++;
+    image_setup_track(im, track, NULL);
+    while (!image_write_track(im))
+        continue;
+    im->wr_cons = im->wr_prod = im->wr_bc;
+    wr->cons = wr->prod = 0;
+    image_setup_track(im, track, &start);
+    return TRUE;
+}
+
+/* TRUE if a command written has taken the head off the track: the firmware
+ * finds that as it returns to reading after a write. */
+static bool_t da_handle(void)
+{
+    struct track_info ti;
+    uint32_t start = 0;
+
+    if (da_state != EMU_DA_busy)
+        return FALSE;
+    floppy_get_track(&ti);
+    if (!ti.in_da_mode || (fw_image->cur_track>>1 != ti.cyl))
+        return FALSE;
+    da_state = da_serve(fw_image) ? EMU_DA_ok : EMU_DA_none;
+    floppy_get_track(&ti);
+    return !ti.in_da_mode && image_setup_track(fw_image, ti.cyl*2, &start);
+}
+#else
+#define da_handle() FALSE
+#endif
+
 /* Called over and over while an image is mounted, which the device does at
  * full speed: the host takes a rest each time round. */
 bool_t floppy_handle(void)
 {
     bool_t rc = fw_floppy_handle();
+    if (!rc)
+        rc = da_handle();
     emu_idle_ns(1000000);
     return rc;
 }

@@ -565,6 +565,13 @@ void floppy_get_track(struct track_info *ti)
     ti->in_da_mode = active ? in_da_mode(drive.image, ti->cyl) : FALSE;
 }
 
+#if TARGET == TARGET_shugart
+bool_t floppy_da_requested(void)
+{
+    return drive.cyl >= DA_FIRST_CYL;
+}
+#endif
+
 static bool_t index_is_suppressed(struct drive *drv)
 {
     /* Rotation is stalled? */

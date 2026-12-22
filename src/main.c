@@ -55,11 +55,27 @@ static struct {
     uint8_t ffcfg_has_step_volume:1;
     uint8_t ffcfg_has_display_off_secs:1;
     uint8_t ffcfg_has_display_scroll_rate:1;
+    uint8_t walking_path:1;
+    uint8_t host_reload:1;
+    uint8_t host_files_changed:1;
+    uint8_t host_wrprot:1;
+    uint8_t host_keep:1;
+    uint8_t host_empty:1;
+    uint8_t host_blank:1;
+    uint8_t host_linger:1;
+    uint8_t host_no_paths:1;
+    uint8_t by_host:1;
+    uint8_t host_request;
+    uint8_t mount_error;
+    uint16_t idle_secs, host_idle_secs;
 } cfg;
 
 /* If TRUE, reset to start of filename when selecting a new image. 
  * If FALSE, try to maintain scroll offset when browsing through images. */
 #define cfg_scroll_reset TRUE
+
+#define B_HOST 0x40
+#define HOST_LINGER_SECS 2
 
 uint8_t board_id;
 
@@ -107,19 +123,32 @@ uint16_t get_slot_nr(void)
     return cfg.slot_nr;
 }
 
+static bool_t host_may_set_slot(void)
+{
+    if (cfg.host_reload || cfg.host_no_paths)
+        return FALSE;
+    cfg.host_request = DA_REQ_none;
+    cfg.idle_secs = 0;
+    cfg.by_host = cfg.host_blank = TRUE;
+    return TRUE;
+}
+
 bool_t set_slot_nr(uint16_t slot_nr)
 {
-    if (!slot_valid(slot_nr))
+    if (!slot_valid(slot_nr) || !host_may_set_slot())
         return FALSE;
     cfg.slot_nr = slot_nr;
     cfg.dirty_slot_nr = TRUE;
     return TRUE;
 }
 
-void set_slot_name(const char *name)
+bool_t set_slot_name(const char *name)
 {
+    if (!host_may_set_slot())
+        return FALSE;
     snprintf(cfg.slot.name, sizeof(cfg.slot.name), "%s", name);
     cfg.dirty_slot_name = TRUE;
+    return TRUE;
 }
 
 /* Turn the LCD backlight on, reset the switch-off handler and ticker. */
@@ -731,29 +760,35 @@ static void dump_file(void)
 #endif
 }
 
+static bool_t native_visible(FILINFO *fp, bool_t folders, unsigned int depth)
+{
+    /* Skip dot files. */
+    if (fp->fname[0] == '.')
+        return FALSE;
+    /* Skip hidden files/folders. */
+    if (fp->fattrib & AM_HID)
+        return FALSE;
+    /* Allow folder navigation when LCD/OLED display is attached. */
+    if ((fp->fattrib & AM_DIR) && folders
+        /* Skip FF/ in root folder */
+        && ((depth != 0) || strcmp(fp->fname, "FF"))
+        /* Skip __MACOSX/ zip-file resource-fork folder */
+        && strcmp(fp->fname, "__MACOSX"))
+        return TRUE;
+    /* Allow valid image files. */
+    return image_valid(fp);
+}
+
 static bool_t native_dir_next(void)
 {
-    for (;;) {
+    bool_t folders = (display_type == DT_LCD_OLED) || cfg.walking_path;
+
+    do {
         F_readdir(&fs->dp, &fs->fp);
         if (fs->fp.fname[0] == '\0')
             return FALSE;
-        /* Skip dot files. */
-        if (fs->fp.fname[0] == '.')
-            continue;
-        /* Skip hidden files/folders. */
-        if (fs->fp.fattrib & AM_HID)
-            continue;
-        /* Allow folder navigation when LCD/OLED display is attached. */
-        if ((fs->fp.fattrib & AM_DIR) && (display_type == DT_LCD_OLED)
-            /* Skip FF/ in root folder */
-            && ((cfg.depth != 0) || strcmp(fs->fp.fname, "FF"))
-            /* Skip __MACOSX/ zip-file resource-fork folder */
-            && strcmp(fs->fp.fname, "__MACOSX"))
-            break;
-        /* Allow valid image files. */
-        if (image_valid(&fs->fp))
-            break;
-    }
+    } while (!native_visible(&fs->fp, folders, cfg.depth));
+
     return TRUE;
 }
 
@@ -1421,12 +1456,120 @@ static void dump_flash_cfg(void)
     F_close(&fs->file);
 }
 
+/* Process IMAGE_A.CFG file. */
+static bool_t native_parse_image_a(void)
+{
+    unsigned int sofar = 0; /* bytes consumed so far */
+    FRESULT fr;
+    char *p;
+
+    fatfs.cdir = cfg.cur_cdir;
+    cfg.walking_path = TRUE;
+    lcd_write(0, 3, -1, "/");
+    for (;;) {
+        int nr;
+        bool_t ok;
+        /* Read next pathname section, search for its terminating slash. */
+        F_read(&fs->file, fs->buf, sizeof(fs->buf), NULL);
+        fs->buf[sizeof(fs->buf)-1] = '\0';
+        for (p = fs->buf; *p && (*p != '/'); p++)
+            continue;
+        /* No terminating slash: we're done. */
+        if ((p == fs->buf) || !*p)
+            break;
+        /* Terminate the name section, push curdir onto stack, then chdir. */
+        *p++ = '\0';
+        printk("%u:D: '%s'\n", cfg.depth, fs->buf);
+        lcd_write(0, 3, -1, fs->buf);
+        if (cfg.depth == ARRAY_SIZE(cfg.stack))
+            F_die(FR_PATH_TOO_DEEP);
+        /* Find slot nr, and stack it */
+        if ((nr = native_read_and_sort_dir()) != -1) {
+            while (--nr >= 0)
+                if (!strcmp(cfg.sorted[nr]->name, fs->buf))
+                    break;
+            ok = (nr >= 0);
+            cfg.sorted = NULL;
+        } else {
+            F_opendir(&fs->dp, "");
+            while ((ok = native_dir_next()) && strcmp(fs->fp.fname, fs->buf))
+                nr++;
+            F_closedir(&fs->dp);
+        }
+        if (!ok)
+            goto clear_image_a;
+        nr += cfg.depth ? 1 : 0;
+        cfg.stack[cfg.depth].slot = nr;
+        cfg.stack[cfg.depth++].cdir = fatfs.cdir;
+        fr = f_chdir(fs->buf);
+        if (fr)
+            goto clear_image_a;
+        /* Seek on to next pathname section. */
+        sofar += p - fs->buf;
+        F_lseek(&fs->file, sofar);
+    }
+    cfg.walking_path = FALSE;
+    if (cfg.depth != 0) {
+        /* Skip '..' entry. */
+        cfg.slot_nr = 1;
+    }
+    while ((p != fs->buf) && isspace(p[-1]))
+        *--p = '\0'; /* Strip trailing whitespace */
+    if (((p - fs->buf) >= 3) && !strcmp(p-3, "\\EJ")) {
+        /* Eject flag "\\EJ" is found. Act on it and then skip over it. */
+        cfg.ejected = TRUE;
+        cfg.ima_ej_flag = TRUE;
+        p -= 3;
+        *p = '\0';
+    }
+    if (p != fs->buf) {
+        /* If there was a non-empty non-terminated pathname section, it 
+         * must be the name of the currently-selected image file. */
+        bool_t ok;
+        int i, nr;
+        printk("%u:F: '%s' %s\n", cfg.depth, fs->buf,
+               cfg.ima_ej_flag ? "(EJ)" : "");
+        native_get_slot_map(TRUE);
+        cfg.slot_nr = cfg.depth ? 1 : 0;
+        if (cfg.sorted) {
+            nr = cfg.max_slot_nr + 1 - cfg.slot_nr;
+            for (i = 0; i < nr; i++)
+                if (!strcmp(cfg.sorted[i]->name, fs->buf))
+                    break;
+            ok = (i < nr);
+            cfg.slot_nr += i;
+        } else {
+            F_opendir(&fs->dp, "");
+            while ((ok = native_dir_next()) && strcmp(fs->fp.fname, fs->buf))
+                cfg.slot_nr++;
+            F_closedir(&fs->dp);
+        }
+        if (!ok)
+            goto clear_image_a;
+    }
+    F_close(&fs->file);
+    cfg.cur_cdir = fatfs.cdir;
+    return TRUE;
+
+clear_image_a:
+    /* Error! Clear the IMAGE_A.CFG file. */
+    printk("Bad IMAGE_A.CFG: clearing\n");
+    F_lseek(&fs->file, 0);
+    lcd_write(0, 3, -1, "/");
+    F_truncate(&fs->file);
+    F_close(&fs->file);
+    cfg.slot_nr = cfg.depth = 0;
+    cfg.ima_ej_flag = FALSE;
+    cfg.sorted = NULL;
+    cfg.walking_path = FALSE;
+    return FALSE;
+}
+
 static void noinline cfg_init(void)
 {
     struct ff_cfg *old_ff_cfg, new_ff_cfg;
     struct hxcsdfe_cfg *hxc_cfg;
     unsigned int sofar;
-    char *p;
     FRESULT fr;
 
     memset(&cfg.clipboard, 0, sizeof(cfg.clipboard));
@@ -1436,6 +1579,9 @@ static void noinline cfg_init(void)
     cfg.ima_ej_flag = FALSE;
     cfg.slot_nr = cfg.depth = 0;
     cfg.cur_cdir = fatfs.cdir;
+    cfg.host_reload = cfg.host_files_changed = FALSE;
+    cfg.host_request = DA_REQ_none;
+    cfg.idle_secs = 0;
 
     fr = f_chdir("FF");
     cfg.cfg_cdir = fatfs.cdir;
@@ -1528,112 +1674,11 @@ native_mode:
         F_lseek(&fs->file, 0);
     }
 
-    /* Process IMAGE_A.CFG file. */
-    sofar = 0; /* bytes consumed so far */
-    fatfs.cdir = cfg.cur_cdir;
-    lcd_write(0, 3, -1, "/");
-    for (;;) {
-        int nr;
-        bool_t ok;
-        /* Read next pathname section, search for its terminating slash. */
-        F_read(&fs->file, fs->buf, sizeof(fs->buf), NULL);
-        fs->buf[sizeof(fs->buf)-1] = '\0';
-        for (p = fs->buf; *p && (*p != '/'); p++)
-            continue;
-        /* No terminating slash: we're done. */
-        if ((p == fs->buf) || !*p)
-            break;
-        /* Terminate the name section, push curdir onto stack, then chdir. */
-        *p++ = '\0';
-        printk("%u:D: '%s'\n", cfg.depth, fs->buf);
-        lcd_write(0, 3, -1, fs->buf);
-        if (cfg.depth == ARRAY_SIZE(cfg.stack))
-            F_die(FR_PATH_TOO_DEEP);
-        /* Find slot nr, and stack it */
-        if ((nr = native_read_and_sort_dir()) != -1) {
-            while (--nr >= 0)
-                if (!strcmp(cfg.sorted[nr]->name, fs->buf))
-                    break;
-            ok = (nr >= 0);
-            cfg.sorted = NULL;
-        } else {
-            F_opendir(&fs->dp, "");
-            while ((ok = native_dir_next()) && strcmp(fs->fp.fname, fs->buf))
-                nr++;
-            F_closedir(&fs->dp);
-        }
-        if (!ok)
-            goto clear_image_a;
-        nr += cfg.depth ? 1 : 0;
-        cfg.stack[cfg.depth].slot = nr;
-        cfg.stack[cfg.depth++].cdir = fatfs.cdir;
-        fr = f_chdir(fs->buf);
-        if (fr)
-            goto clear_image_a;
-        /* Seek on to next pathname section. */
-        sofar += p - fs->buf;
-        F_lseek(&fs->file, sofar);
-    }
-    if (cfg.depth != 0) {
-        /* No subfolder support on LED display. */
-        if (display_type != DT_LCD_OLED)
-            goto clear_image_a; /* no subfolder support on LED display */
-        /* Skip '..' entry. */
-        cfg.slot_nr = 1;
-    }
-    while ((p != fs->buf) && isspace(p[-1]))
-        *--p = '\0'; /* Strip trailing whitespace */
-    if (((p - fs->buf) >= 3) && !strcmp(p-3, "\\EJ")) {
-        /* Eject flag "\\EJ" is found. Act on it and then skip over it. */
-        cfg.ejected = TRUE;
-        cfg.ima_ej_flag = TRUE;
-        p -= 3;
-        *p = '\0';
-    }
-    if (p != fs->buf) {
-        /* If there was a non-empty non-terminated pathname section, it 
-         * must be the name of the currently-selected image file. */
-        bool_t ok;
-        int i, nr;
-        printk("%u:F: '%s' %s\n", cfg.depth, fs->buf,
-               cfg.ima_ej_flag ? "(EJ)" : "");
-        native_get_slot_map(TRUE);
-        cfg.slot_nr = cfg.depth ? 1 : 0;
-        if (cfg.sorted) {
-            nr = cfg.max_slot_nr + 1 - cfg.slot_nr;
-            for (i = 0; i < nr; i++)
-                if (!strcmp(cfg.sorted[i]->name, fs->buf))
-                    break;
-            ok = (i < nr);
-            cfg.slot_nr += i;
-        } else {
-            F_opendir(&fs->dp, "");
-            while ((ok = native_dir_next()) && strcmp(fs->fp.fname, fs->buf))
-                cfg.slot_nr++;
-            F_closedir(&fs->dp);
-        }
-        if (!ok)
-            goto clear_image_a;
-    }
-    F_close(&fs->file);
-    cfg.cur_cdir = fatfs.cdir;
+    native_parse_image_a();
 
 out:
     printk("Mode: %s\n", cfg.hxc_mode ? "HxC" : "Native");
     fatfs.cdir = cfg.cur_cdir;
-    return;
-
-clear_image_a:
-    /* Error! Clear the IMAGE_A.CFG file. */
-    printk("Bad IMAGE_A.CFG: clearing\n");
-    F_lseek(&fs->file, 0);
-    lcd_write(0, 3, -1, "/");
-    F_truncate(&fs->file);
-    F_close(&fs->file);
-    cfg.slot_nr = cfg.depth = 0;
-    cfg.ima_ej_flag = FALSE;
-    cfg.sorted = NULL;
-    goto out;
 }
 
 static void native_get_slot_map(bool_t sorted_only)
@@ -1780,6 +1825,132 @@ static void native_update(uint8_t slot_mode)
         }
 
     }
+}
+
+static bool_t host_pending(void)
+{
+    return cfg.host_reload || (cfg.host_request != DA_REQ_none);
+}
+
+static bool_t host_waiting(void)
+{
+    return host_pending() || cfg.dirty_slot_nr || cfg.dirty_slot_name;
+}
+
+void da_host_status(struct da_ext_status *st)
+{
+    if (cfg.host_empty)
+        st->state |= DA_ST_ejected;
+    if (host_waiting())
+        st->state |= DA_ST_pending;
+    if (!cfg.hxc_mode && !cfg.host_no_paths)
+        st->state |= DA_ST_paths;
+    if (cfg.host_blank)
+        st->state |= DA_ST_blank;
+    st->mount_error = cfg.mount_error;
+    st->idle_secs = cfg.idle_secs;
+}
+
+uint8_t da_host_request(uint8_t req, uint8_t flags, uint16_t idle_secs)
+{
+    if (cfg.host_no_paths && (req != DA_REQ_rescan))
+        return DA_RES_mode;
+    cfg.host_request = req;
+    cfg.host_blank = !(flags & DA_FL_unready);
+    cfg.host_keep = !!(flags & DA_FL_keep);
+    cfg.host_wrprot = !!(flags & DA_FL_wrprot);
+    cfg.host_idle_secs = idle_secs;
+    return 0;
+}
+
+bool_t da_host_mountable(FILINFO *info)
+{
+    return native_visible(info, FALSE, 0);
+}
+
+void da_host_files_changed(void)
+{
+    cfg.host_files_changed = TRUE;
+}
+
+uint8_t da_host_path(struct da_scratch *s)
+{
+    char *start = (char *)s->window + 1, *p;
+    uint32_t cdir = fatfs.cdir;
+    FRESULT fr;
+    UINT nr = 0;
+
+    if (cfg.hxc_mode || cfg.host_no_paths)
+        return DA_RES_mode;
+
+    fatfs.cdir = cfg.cfg_cdir;
+    if ((fr = f_open(&s->file, image_a, FA_READ)) == FR_OK)
+        fr = f_read(&s->file, start, sizeof(s->window) - 2, &nr);
+    fatfs.cdir = cdir;
+    if ((fr != FR_OK) && (fr != FR_NO_FILE))
+        return fr;
+
+    start[-1] = '/';
+    p = start + nr;
+    while ((p != start) && isspace(p[-1]))
+        p--;
+    *p = '\0';
+    if (((p - start) >= 3) && !strcmp(p-3, "\\EJ"))
+        p[-3] = '\0';
+    if ((*start == '\0') && !(cfg.slot.attributes & AM_DIR))
+        snprintf(start, sizeof(s->window) - 1, "%s.%s",
+                 cfg.slot.name, cfg.slot.type);
+    return 0;
+}
+
+uint8_t da_host_select(struct da_scratch *s, char *path, uint8_t flags,
+                       uint16_t idle_secs)
+{
+    char *name = path + 1, *next, *out = (char *)s->window;
+    uint32_t cdir = fatfs.cdir;
+    unsigned int depth;
+    FRESULT fr;
+    UINT nr;
+
+    if (cfg.hxc_mode || cfg.host_no_paths)
+        return DA_RES_mode;
+
+    for (depth = 0; ; depth++) {
+        if ((next = strchr(name, '/')) != NULL)
+            *next = '\0';
+        fr = f_stat(path, &s->info);
+        if ((fr == FR_NO_FILE) && next)
+            fr = FR_NO_PATH;
+        if (fr != FR_OK)
+            return fr;
+        if (!native_visible(&s->info, TRUE, depth)
+            || (!(s->info.fattrib & AM_DIR) != (next == NULL)))
+            return DA_RES_name;
+        if (depth > ARRAY_SIZE(cfg.stack))
+            return FR_PATH_TOO_DEEP;
+        out += snprintf(out, FF_MAX_LFN + 2, "%s%s", s->info.fname,
+                        next ? "/" : "");
+        if (next == NULL)
+            break;
+        *next = '/';
+        name = next + 1;
+    }
+    if (!(flags & DA_FL_keep))
+        out += snprintf(out, 4, "\\EJ");
+
+    fatfs.cdir = cfg.cfg_cdir;
+    fr = f_open(&s->file, image_a, FA_WRITE | FA_CREATE_ALWAYS);
+    fatfs.cdir = cdir;
+    if (fr == FR_OK)
+        fr = f_write(&s->file, s->window, out - (char *)s->window, &nr);
+    if (fr == FR_OK)
+        fr = f_close(&s->file);
+    if (fr != FR_OK)
+        return fr;
+
+    cfg.host_reload = TRUE;
+    cfg.dirty_slot_nr = cfg.dirty_slot_name = FALSE;
+    return da_host_request(DA_REQ_insert, flags, idle_secs);
 }
 
 static void ima_mark_ejected(bool_t ej)
@@ -2072,6 +2243,69 @@ static void cfg_update(uint8_t slot_mode)
         cfg.slot.attributes |= AM_RDO;
 }
 
+static void host_sync_slot(void)
+{
+    const struct native_dirent *ent;
+    uint8_t *ptr = cfg.slot.dir_ptr;
+    int i, first = cfg.depth ? 1 : 0;
+
+    if (!cfg.host_files_changed)
+        return;
+    cfg.host_files_changed = FALSE;
+    if (cfg.hxc_mode || cfg.host_reload || cfg.dirty_slot_nr)
+        return;
+
+    if (cfg.sorted) {
+        for (i = first; i <= cfg.max_slot_nr; i++) {
+            ent = cfg.sorted[i - first];
+            if ((ent->dir_sect == cfg.slot.dir_sect)
+                && ((fatfs.win + ent->dir_off) == ptr))
+                cfg.slot_nr = i;
+        }
+    } else {
+        native_get_slot_map(FALSE);
+        F_opendir(&fs->dp, "");
+        for (i = first; native_dir_next(); i++) {
+            if ((fs->fp.dir_sect == cfg.slot.dir_sect)
+                && (fs->fp.dir_ptr == ptr))
+                cfg.slot_nr = i;
+        }
+        F_closedir(&fs->dp);
+    }
+}
+
+static void host_apply(void)
+{
+    uint8_t req = cfg.host_request;
+    bool_t reload = cfg.host_reload;
+
+    cfg.host_request = DA_REQ_none;
+    cfg.host_reload = FALSE;
+
+    if (reload) {
+        cfg.sorted = NULL;
+        cfg.slot_nr = cfg.depth = 0;
+        cfg.ima_ej_flag = FALSE;
+        cfg.cur_cdir = 0;
+        fatfs.cdir = cfg.cfg_cdir;
+        F_open(&fs->file, image_a, FA_READ | FA_WRITE);
+        if (!native_parse_image_a())
+            F_die(FR_BAD_IMAGECFG);
+        cfg_update(CFG_READ_SLOT_NR);
+    }
+
+    cfg.idle_secs = 0;
+    cfg.by_host = TRUE;
+    cfg.ejected = cfg.host_linger = (req == DA_REQ_eject);
+    if (req == DA_REQ_insert) {
+        if (!reload)
+            ima_mark_ejected(!cfg.host_keep);
+        if (cfg.host_wrprot)
+            cfg.slot.attributes |= AM_RDO;
+        cfg.idle_secs = cfg.host_idle_secs;
+    }
+}
+
 static void htu_choose_new_image(uint8_t b)
 {
     int digits[3], pos, i;
@@ -2229,10 +2463,13 @@ static int run_floppy(void *_b)
     volatile uint8_t *pb = _b;
     time_t t_now, t_prev, t_diff;
     int32_t update_ticks;
+    struct track_info ti, prev_ti = { 0 };
+    uint32_t idle = 0;
 
     floppy_insert(0, &cfg.slot);
 
-    led_7seg_update_track(TRUE);
+    if (!cfg.host_empty)
+        led_7seg_update_track(TRUE);
 
     update_ticks = time_ms(20);
     t_prev = time_now();
@@ -2240,11 +2477,30 @@ static int run_floppy(void *_b)
         t_now = time_now();
         t_diff = time_diff(t_prev, t_now);
         if ((update_ticks -= t_diff) <= 0) {
-            led_7seg_update_track(FALSE);
-            lcd_write_track_info(FALSE);
+            if (!cfg.host_empty) {
+                led_7seg_update_track(FALSE);
+                lcd_write_track_info(FALSE);
+            }
             update_ticks = time_ms(20);
+            floppy_get_track(&ti);
+            if ((ti.cyl != prev_ti.cyl) || (ti.side != prev_ti.side)
+                || ti.writing)
+                idle = 0;
+            prev_ti = ti;
+            idle++;
+            if (cfg.host_empty) {
+                if (!cfg.host_blank && !ti.in_da_mode
+                    && (idle > HOST_LINGER_SECS*50)) {
+                    cfg.host_linger = FALSE;
+                    break;
+                }
+            } else if (cfg.idle_secs && (idle > cfg.idle_secs*50)) {
+                cfg.host_request = DA_REQ_eject;
+                cfg.host_blank = TRUE;
+                break;
+            }
         }
-        if (display_type == DT_LCD_OLED) {
+        if ((display_type == DT_LCD_OLED) && !cfg.host_empty) {
             lcd_scroll.ticks -= t_diff;
             lcd_scroll_name();
         }
@@ -2275,6 +2531,48 @@ static void floppy_arena_teardown(void)
 {
     fs = NULL;
     volume_cache_destroy();
+}
+
+static FRESULT host_run_empty(uint8_t *pb)
+{
+    uint8_t attributes = cfg.slot.attributes;
+    uint32_t cluster = cfg.slot.firstCluster, size = cfg.slot.size;
+    FRESULT fres;
+
+    floppy_arena_teardown();
+    cfg.slot.attributes |= AM_RDO;
+    cfg.slot.firstCluster = ~0u;
+    cfg.slot.size = 0;
+    cfg.host_empty = cfg.host_linger = TRUE;
+    fres = F_call_cancellable(run_floppy, pb);
+    floppy_cancel();
+    cfg.host_empty = FALSE;
+    cfg.slot.attributes = attributes;
+    cfg.slot.firstCluster = cluster;
+    cfg.slot.size = size;
+    if (*pb)
+        cfg.host_blank = cfg.host_linger = FALSE;
+    return fres;
+}
+
+static bool_t host_wants_empty(void)
+{
+    return cfg.host_blank || cfg.host_linger || floppy_da_requested();
+}
+
+static uint8_t host_serve_empty(void)
+{
+    uint8_t b = 0;
+    FRESULT fres = host_run_empty(&b);
+
+    if (fres != FR_OK)
+        F_die(fres);
+    floppy_arena_setup();
+    host_sync_slot();
+    if (host_waiting())
+        return B_HOST;
+    display_write_slot(FALSE);
+    return b;
 }
 
 static void noinline volume_space(void)
@@ -2319,6 +2617,10 @@ static uint8_t menu_wait_button(bool_t twobutton_eject, const char *led_msg)
     while ((b = buttons) == 0) {
         /* Bail if USB disconnects. */
         assert_volume_connected();
+        if (host_waiting())
+            return B_HOST;
+        if (host_wants_empty())
+            return host_serve_empty();
         /* Update the display. */
         delay_ms(1);
         switch (display_type) {
@@ -2622,7 +2924,8 @@ static uint8_t noinline eject_menu(uint8_t b)
                 lcd_write(0, 1, -1, msg);
                 break;
             default:
-                lcd_write(0, 1, -1, menu_s[menu[sel]]);
+                lcd_write(0, 1, -1, cfg.by_host ? "Ejected by host"
+                          : menu_s[menu[sel]]);
                 break;
             }
             lcd_on();
@@ -2649,6 +2952,10 @@ static uint8_t noinline eject_menu(uint8_t b)
 
         /* Wait for any button to be pressed. */
         b = menu_wait_button(twobutton_eject, "EJE");
+        if (b == B_HOST)
+            goto host;
+        if (b != 0)
+            cfg.by_host = FALSE;
 
         if (b & B_LEFT)
             sel--;
@@ -2713,6 +3020,7 @@ static uint8_t noinline eject_menu(uint8_t b)
 
 out:
     ima_mark_ejected(FALSE);
+host:
     display_mode = DM_normal;
     return b;
 }
@@ -2763,6 +3071,12 @@ static int floppy_main(void *unused)
 
     for (;;) {
 
+        if (host_pending()) {
+            if (cfg.host_request == DA_REQ_rescan)
+                return 0;
+            host_apply();
+        }
+
         volume_space();
 
         lcd_scroll.ticks = time_ms(ff_cfg.display_scroll_pause)
@@ -2811,6 +3125,8 @@ static int floppy_main(void *unused)
         }
 
         display_write_slot(FALSE);
+        if (cfg.by_host)
+            lcd_write(0, 1, 7, "By host");
         if (display_type == DT_LCD_OLED)
             lcd_write_track_info(TRUE);
 
@@ -2827,7 +3143,14 @@ static int floppy_main(void *unused)
         } else {
             floppy_arena_teardown();
             speaker_notify_insert(cfg.slot_nr);
+            cfg.mount_error = FR_OK;
+            cfg.host_linger = FALSE;
             fres = F_call_cancellable(run_floppy, &b);
+            cfg.mount_error = fres;
+            if (b != 0) {
+                cfg.host_blank = cfg.by_host = FALSE;
+                cfg.idle_secs = 0;
+            }
             if (display_type == DT_LED_7SEG)
                 display_state = LED_NORMAL;
             floppy_cancel();
@@ -2841,7 +3164,12 @@ static int floppy_main(void *unused)
             floppy_arena_setup();
             logfile_flush(&fs->file);
             volume_space();
+            host_sync_slot();
         }
+
+    leave:
+        if (!fres && host_pending())
+            continue;
 
         if (cfg.dirty_slot_name) {
             cfg.dirty_slot_name = FALSE;
@@ -2860,12 +3188,20 @@ static int floppy_main(void *unused)
             fres = FR_OK;
             if (b == 0)
                 continue;
+            if (b == B_HOST) {
+                b = 0;
+                goto leave;
+            }
         }
 
         if (b & B_SELECT) {
             b = eject_menu(b);
             if (b == 0)
                 continue;
+            if (b == B_HOST) {
+                b = 0;
+                goto leave;
+            }
             if (b == 0xff) {
                 display_write_slot(FALSE);
                 b = 0;
@@ -3278,11 +3614,13 @@ static void handle_errors(FRESULT fres)
     } else if (volume_connected() && (fres != FR_OK)) {
         printk("**Error %u %s\n", fres, fresult_hint(fres));
         error_text(msg, sizeof(msg), fres);
+        cfg.mount_error = fres;
     } else {
         /* No error. Do nothing. */
         return;
     }
 
+show:
     switch (display_type) {
     case DT_LED_7SEG:
         led_7seg_write_string(msg);
@@ -3298,8 +3636,19 @@ static void handle_errors(FRESULT fres)
     /* Wait for buttons to be released, pressed and released again. */
     while (buttons)
         continue;
-    while (!buttons && (pwr || volume_connected()))
-        continue;
+    while (!buttons && (pwr || volume_connected())) {
+        if (!pwr && host_wants_empty()) {
+            uint8_t b = 0;
+            cfg.host_no_paths = TRUE;
+            host_run_empty(&b);
+            cfg.host_no_paths = FALSE;
+            if (cfg.host_request == DA_REQ_rescan)
+                return;
+            if (b != 0)
+                break;
+            goto show;
+        }
+    }
     while (buttons)
         continue;
 

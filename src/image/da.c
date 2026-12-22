@@ -20,6 +20,25 @@
 #define CMD_SELECT_IMAGE 4 /* p[0-1] = slot # (little endian) */
 #define CMD_SELECT_NAME 10 /* p[] = name (c string) */
 
+#define CMD_BEGIN  0x80
+#define CMD_PATH   0x81
+#define CMD_LIST   0x82
+#define CMD_READ   0x83
+#define CMD_CRC    0x84
+#define CMD_SELECT 0x85
+#define CMD_EJECT  0x86
+#define CMD_INSERT 0x87
+#define CMD_RESCAN 0x88
+#define CMD_CREATE 0x89
+#define CMD_WRITE  0x8a
+#define CMD_COMMIT 0x8b
+#define CMD_ABORT  0x8c
+
+#define UPLOAD_PATH "/FFUPLOAD.TMP"
+#define UPLOAD_MAX_SIZE (8*1024*1024)
+#define CRC_MAX_LEN (128*1024)
+#define WRITE_MAX_COPIES 31
+
 #define FM_GAP_SYNC   6 /* Pre-Sync */
 #define FM_GAP_2     11 /* Post-IDAM */
 #define FM_GAP_3     58 /* Post-DAM */
@@ -39,6 +58,309 @@ static bool_t mfm_write_track(struct image *im);
 
 static void process_wdata(struct image *im, unsigned int sect, uint16_t crc);
 
+static struct da_scratch *da_scratch(struct image *im)
+{
+    return (struct da_scratch *)(im->bufs.write_data.p + SEC_SZ + 4);
+}
+
+static void da_cache_init(struct image *im)
+{
+    void *start = im->da.window ? (void *)(da_scratch(im) + 1)
+        : im->bufs.write_data.p + SEC_SZ + 2;
+    volume_cache_init(start,
+                      im->bufs.write_data.p + im->bufs.write_data.len);
+}
+
+static void da_window_open(struct image *im)
+{
+    if (im->da.window)
+        return;
+    im->da.window = TRUE;
+    im->da.lba_set = FALSE;
+    im->da.dass.nr_sec = DA_WINDOW / SEC_SZ;
+    da_cache_init(im);
+    memset(da_scratch(im), 0, sizeof(struct da_scratch));
+}
+
+static FRESULT da_open_range(struct da_scratch *s, struct da_ext_cmd *c)
+{
+    FRESULT fr = f_open(&s->file, c->path[0] ? c->path : UPLOAD_PATH, FA_READ);
+    return (fr != FR_OK) ? fr
+        : f_lseek(&s->file, min_t(FSIZE_t, c->arg[0], f_size(&s->file)));
+}
+
+static uint8_t da_list(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    uint32_t i, len, pos = 0;
+    FRESULT fr;
+
+    memset(s->window, 0, DA_WINDOW);
+    if ((fr = f_opendir(&s->dir, c->path)) != FR_OK)
+        return fr;
+    for (i = 0; ; i++) {
+        struct da_list_entry *e = (struct da_list_entry *)&s->window[pos];
+        if ((fr = f_readdir(&s->dir, &s->info)) != FR_OK)
+            return fr;
+        if (s->info.fname[0] == '\0')
+            break;
+        if (i < c->arg[0])
+            continue;
+        len = (sizeof(*e) + strlen(s->info.fname) + 1 + 3) & ~3;
+        if ((pos + len + sizeof(e->len)) > DA_WINDOW) {
+            im->da.value = i;
+            break;
+        }
+        e->len = len;
+        e->attr = s->info.fattrib & 0x3f;
+        if (!(e->attr & AM_DIR) && da_host_mountable(&s->info))
+            e->attr |= DA_ATTR_image;
+        e->size = s->info.fsize;
+        strcpy(e->name, s->info.fname);
+        pos += len;
+    }
+    im->da.data_len = pos;
+    return 0;
+}
+
+static uint8_t da_read(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    FRESULT fr;
+    UINT nr;
+
+    if (c->arg[1] > DA_WINDOW)
+        return DA_RES_arg;
+    if (((fr = da_open_range(s, c)) != FR_OK)
+        || ((fr = f_read(&s->file, s->window, c->arg[1], &nr)) != FR_OK))
+        return fr;
+    memset(&s->window[nr], 0, DA_WINDOW - nr);
+    im->da.data_len = nr;
+    im->da.value = f_size(&s->file);
+    return 0;
+}
+
+static uint8_t da_crc(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    uint32_t crc = c->arg[2], todo = c->arg[1];
+    FRESULT fr;
+    UINT nr;
+
+    if (todo > CRC_MAX_LEN)
+        return DA_RES_arg;
+    da_cache_init(im);
+    if ((fr = da_open_range(s, c)) != FR_OK)
+        return fr;
+    if (todo > (f_size(&s->file) - f_tell(&s->file)))
+        return DA_RES_arg;
+    while (todo) {
+        fr = f_read(&s->file, s->window, min_t(UINT, todo, DA_WINDOW), &nr);
+        if (fr != FR_OK)
+            return fr;
+        if (nr == 0)
+            return FR_INT_ERR;
+        crc = crc32_ieee(s->window, nr, crc);
+        todo -= nr;
+    }
+    im->da.value = crc;
+    return 0;
+}
+
+static uint8_t da_create(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    uint32_t size = c->arg[0];
+    FRESULT fr;
+
+    if ((size == 0) || (size > UPLOAD_MAX_SIZE))
+        return DA_RES_arg;
+    fr = f_open(&s->file, UPLOAD_PATH, FA_CREATE_ALWAYS | FA_WRITE);
+    if (fr != FR_OK)
+        return fr;
+    fr = f_lseek(&s->file, size);
+    if ((fr == FR_OK) && (f_tell(&s->file) != size))
+        fr = FR_DISK_FULL;
+    if (fr == FR_OK)
+        fr = f_close(&s->file);
+    if (fr != FR_OK)
+        f_unlink(UPLOAD_PATH);
+    return fr;
+}
+
+static uint8_t da_write(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    uint8_t *check = im->bufs.write_data.p;
+    uint32_t off = c->arg[0], len = c->arg[1], copies = c->flags + 1;
+    uint32_t i, j;
+    FRESULT fr;
+    UINT nr;
+
+    if ((len == 0) || (len > DA_WINDOW) || (copies > WRITE_MAX_COPIES + 1))
+        return DA_RES_arg;
+    if (crc32_ieee(s->window, len, 0) != c->arg[2])
+        return DA_RES_crc;
+    fr = f_open(&s->file, UPLOAD_PATH, FA_READ | FA_WRITE | FA_OPEN_EXISTING);
+    if (fr != FR_OK)
+        return fr;
+    if ((off > f_size(&s->file)) || (len*copies > f_size(&s->file) - off))
+        return DA_RES_arg;
+    s->file.dir_ptr = NULL;
+    if ((fr = f_lseek(&s->file, off)) != FR_OK)
+        return fr;
+    for (i = 0; i < copies; i++)
+        if ((fr = f_write(&s->file, s->window, len, &nr)) != FR_OK)
+            return fr;
+    if ((fr = f_sync(&s->file)) != FR_OK)
+        return fr;
+
+    da_cache_init(im);
+    if ((fr = f_open(&s->file, UPLOAD_PATH, FA_READ)) != FR_OK
+        || (fr = f_lseek(&s->file, off)) != FR_OK)
+        return fr;
+    for (i = 0; i < copies; i++) {
+        for (j = 0; j < len; j += nr) {
+            fr = f_read(&s->file, check, min_t(UINT, len - j, SEC_SZ), &nr);
+            if (fr != FR_OK)
+                return fr;
+            if ((nr == 0) || memcmp(check, &s->window[j], nr))
+                return FR_DISK_ERR;
+        }
+    }
+    return 0;
+}
+
+static uint8_t da_commit(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    char *name = strrchr(c->path, '/') + 1;
+    FRESULT fr;
+
+    if (strlen(name) > FF_MAX_LFN)
+        return FR_INVALID_NAME;
+    if ((fr = f_stat(UPLOAD_PATH, &s->info)) != FR_OK)
+        return fr;
+    if (s->info.fsize != c->arg[0])
+        return DA_RES_arg;
+    strcpy(s->info.fname, name);
+    if (!da_host_mountable(&s->info))
+        return DA_RES_name;
+    if ((fr = f_rename(UPLOAD_PATH, c->path)) == FR_OK)
+        da_host_files_changed();
+    return fr;
+}
+
+static uint8_t da_ext_command(struct image *im, struct da_ext_cmd *c)
+{
+    struct da_scratch *s = da_scratch(im);
+    FRESULT fr;
+
+    if (im->sync != SYNC_mfm)
+        return DA_RES_mode;
+    da_window_open(im);
+
+    c->path[sizeof(c->path)-1] = '\0';
+    switch (c->cmd) {
+    case CMD_READ:
+    case CMD_CRC:
+        if (c->path[0] == '\0')
+            break;
+    case CMD_LIST:
+    case CMD_SELECT:
+    case CMD_COMMIT:
+        if (c->path[0] != '/')
+            return DA_RES_arg;
+        break;
+    }
+
+    switch (c->cmd) {
+    case CMD_CREATE:
+    case CMD_WRITE:
+    case CMD_COMMIT:
+    case CMD_ABORT:
+    case CMD_SELECT:
+        if (volume_readonly())
+            return FR_WRITE_PROTECTED;
+        break;
+    }
+
+    switch (c->cmd) {
+    case CMD_BEGIN:
+        memset(s->window, 0, DA_WINDOW);
+        im->da.value = DA_WINDOW;
+        return 0;
+    case CMD_PATH:
+        memset(s->window, 0, DA_WINDOW);
+        if ((fr = da_host_path(s)) == FR_OK)
+            im->da.data_len = strlen((char *)s->window) + 1;
+        return fr;
+    case CMD_LIST:
+        return da_list(im, c);
+    case CMD_READ:
+        return da_read(im, c);
+    case CMD_CRC:
+        return da_crc(im, c);
+    case CMD_SELECT:
+        return da_host_select(s, c->path, c->flags, c->arg[0]);
+    case CMD_EJECT:
+        return da_host_request(DA_REQ_eject, c->flags, 0);
+    case CMD_INSERT:
+        return da_host_request(DA_REQ_insert, c->flags, c->arg[0]);
+    case CMD_RESCAN:
+        return da_host_request(DA_REQ_rescan, 0, 0);
+    case CMD_CREATE:
+        return da_create(im, c);
+    case CMD_WRITE:
+        return da_write(im, c);
+    case CMD_COMMIT:
+        return da_commit(im, c);
+    case CMD_ABORT:
+        fr = f_unlink(UPLOAD_PATH);
+        return (fr == FR_NO_FILE) ? FR_OK : fr;
+    }
+    return DA_RES_unknown;
+}
+
+static void da_ext_process(struct image *im, struct da_ext_cmd *c)
+{
+    uint16_t tag = c->tag;
+    uint8_t cmd = c->cmd;
+
+    im->da.data_len = im->da.value = 0;
+    im->da.result = da_ext_command(im, c);
+    im->da.data_crc = im->da.data_len
+        ? crc32_ieee(da_scratch(im)->window, im->da.data_len, 0) : 0;
+    im->da.cmd = cmd;
+    im->da.tag = tag;
+    im->da.dass.last_cmd_status = im->da.result ? 1 : 0;
+    printk("D-A Ext %02x: %02x\n", cmd, im->da.result);
+}
+
+static void da_ext_fill_status(struct image *im, struct da_ext_status *st)
+{
+    memcpy(st->magic, DA_EXT_MAGIC, sizeof(st->magic));
+    st->len = sizeof(*st);
+    st->version = 1;
+    st->caps = DA_CAP_read | DA_CAP_upload | DA_CAP_select | DA_CAP_eject
+        | DA_CAP_empty | DA_CAP_idle | DA_CAP_rescan;
+    st->mcu = (MCU == MCU_at32f435) ? 3 : is_artery_mcu ? 2 : 1;
+    st->display = display_type;
+    st->cmd = im->da.cmd;
+    st->result = im->da.result;
+    st->tag = im->da.tag;
+    st->data_len = im->da.data_len;
+    st->data_crc = im->da.data_crc;
+    st->value = im->da.value;
+    st->ram_kb = ram_kb;
+    snprintf(st->fw_ver, sizeof(st->fw_ver), "%s", fw_ver);
+    da_host_status(st);
+    if (volume_readonly())
+        st->state |= DA_ST_rdonly;
+    if (im->da.window)
+        st->state |= DA_ST_window;
+}
+
 static unsigned int enc_sec_sz(struct image *im)
 {
     return im->da.idam_sz + im->da.dam_sz;
@@ -54,9 +376,6 @@ static void da_seek_track(struct image *im, uint16_t track)
         return;
     im->cur_track = track;
 
-    volume_cache_init(im->bufs.write_data.p + SEC_SZ + 2,
-                      im->bufs.write_data.p + im->bufs.write_data.len);
-
     switch (display_type) {
     case DT_LED_7SEG:
         led_7seg_write_string((led_7seg_nr_digits() == 3) ? "D-A" : "DA");
@@ -67,6 +386,7 @@ static void da_seek_track(struct image *im, uint16_t track)
     }
 
     memset(&im->da, 0, sizeof(im->da));
+    da_cache_init(im);
 
     snprintf(dass->sig, sizeof(dass->sig), "%s", DA_SIG);
     snprintf(dass->fw_ver, sizeof(dass->fw_ver),
@@ -173,7 +493,11 @@ static bool_t da_read_track(struct image *im)
             struct da_status_sector *da = (struct da_status_sector *)buf;
             memset(da, 0, SEC_SZ);
             memcpy(da, dass, sizeof(*dass));
+            da_ext_fill_status(
+                im, (struct da_ext_status *)(buf + DA_EXT_OFF));
             dass->read_cnt++;
+        } else if (im->da.window) {
+            memcpy(buf, &da_scratch(im)->window[(sec-1)*SEC_SZ], SEC_SZ);
         } else if (dass->lba_base == ~0u) {
             memset(buf, 0, SEC_SZ);
             if (sec == 1)
@@ -485,6 +809,10 @@ static void process_wdata(struct image *im, unsigned int sect, uint16_t crc)
             printk("D-A Bad Sig: '%s'\n", dac->sig);
             return;
         }
+        if (dac->cmd >= CMD_BEGIN) {
+            da_ext_process(im, (struct da_ext_cmd *)wrbuf);
+            return;
+        }
         switch (dac->cmd) {
         case CMD_NOP:
             dass->last_cmd_status = 0; /* ok */
@@ -498,6 +826,7 @@ static void process_wdata(struct image *im, unsigned int sect, uint16_t crc)
             printk("D-A LBA %08x, nr=%u\n", dass->lba_base, dass->nr_sec);
             dass->last_cmd_status = 0; /* ok */
             im->da.lba_set = TRUE;
+            im->da.window = FALSE;
             break;
         case CMD_SET_CYL:
             printk("D-A Cyl A=%u B=%u\n", dac->param[0], dac->param[1]);
@@ -519,15 +848,18 @@ static void process_wdata(struct image *im, unsigned int sect, uint16_t crc)
         case CMD_SELECT_NAME: {
             char *name = (char *)dac->param;
             name[FF_MAX_LFN] = '\0';
-            set_slot_name(name);
             printk("D-A Img By Name \"%s\"\n", name);
-            dass->last_cmd_status = 0;
+            if (set_slot_name(name))
+                dass->last_cmd_status = 0;
             break;
         }
         default:
             printk("Unexpected DA Cmd %02x\n", dac->cmd);
             break;
         }
+    } else if (im->da.window) {
+        dass->write_cnt++;
+        memcpy(&da_scratch(im)->window[(sect-1)*SEC_SZ], wrbuf, SEC_SZ);
     } else if (dass->lba_base != ~0u) {
         uint32_t lba = dass->lba_base + sect - 1;
         printk("Write %08x+%u... ", dass->lba_base, sect-1);

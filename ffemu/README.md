@@ -304,7 +304,8 @@ whatever its voltage, with the key that changes it below:
 
 The write signal comes with no data, which ffemu does not emulate: the firmware
 shows a write in progress on its display as the device does, and the write
-brings nothing to the image.
+brings nothing to the image. A script's `da` command is the exception: it hands
+the firmware's image code the bit cells of a sector, and takes them from it.
 
 `=` also works as `+`, and `/` as `\`, which is the key that types it on a
 Russian layout, as do the keys of `[`, `]` and `;`. The drive selected or
@@ -488,8 +489,12 @@ that goes nowhere, each part drawn over another or cut at its width named),
 `IMG.CFG` that the firmware applies to the image mounted, as the IMG.CFG pane
 shows it, its lines between bars), `save <file>`, which writes the
 USB drive as the firmware sees it, its writes included, to an image file,
-`unpack <folder>`, which writes its files and folders under a folder, and
-`crash`, a write through a null pointer, which tests the crash report.
+`unpack <folder>`, which writes its files and folders under a folder,
+`da read <sector>` and `da write <sector> <hex>`, which read and write a sector
+of the Direct Access track as a host computer does while the head is there, and
+print the 512 bytes in hex or `ok`, `no sector` or `no answer`, bytes not given
+being written as zeros, and `crash`, a write through a null pointer, which tests
+the crash report.
 When the commands end with `key quit`, or the input ends, ffemu prints `quit`
 as its last line, so that a caller can tell that end from a death, which a
 parent in the MSYS2 runtime sees as an exit with 0.

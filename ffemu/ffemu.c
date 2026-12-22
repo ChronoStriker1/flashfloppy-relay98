@@ -428,6 +428,8 @@ static void usage(FILE *f)
             "    since the last match, the display's text or the LED's "
             "segments, such as\n"
             "    \"71 40 71\", show <text>, for at most <ms>; print which\n"
+            "  da <read|write> <sector> [<hex>]: a sector of the Direct "
+            "Access track\n"
             "  dump: print the display\n"
             "  log: print the firmware's console output so far\n"
             "  status: print the state of the emulated device\n"

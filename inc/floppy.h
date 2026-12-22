@@ -155,6 +155,10 @@ struct directaccess {
     uint16_t trk_sec;
     uint16_t idx_sz, idam_sz, dam_sz;
     bool_t lba_set;
+    bool_t window;
+    uint8_t cmd, result;
+    uint16_t tag;
+    uint32_t data_len, data_crc, value;
 };
 
 struct image_buf {
@@ -315,6 +319,11 @@ struct track_info {
     uint8_t cyl, side:1, sel:1, writing:1, in_da_mode:1;
 };
 void floppy_get_track(struct track_info *ti);
+#if TARGET == TARGET_shugart
+bool_t floppy_da_requested(void);
+#else
+static inline bool_t floppy_da_requested(void) { return FALSE; }
+#endif
 void floppy_set_fintf_mode(void);
 void floppy_set_max_cyl(void);
 static inline unsigned int im_nphys_cyls(struct image *im)
