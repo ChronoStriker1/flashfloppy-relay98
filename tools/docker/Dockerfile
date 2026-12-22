@@ -1,0 +1,2 @@
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && echo 'APT::Snapshot "20261222T140000Z";' > /etc/apt/apt.conf.d/50snapshot && apt-get update && apt-get install -y --no-install-recommends git make gcc g++ libc6-dev gcc-arm-none-eabi libnewlib-arm-none-eabi python3 python3-pip srecord zip unzip wget libncurses-dev dosfstools mtools && python3 -m pip install --break-system-packages crcmod==1.7 intelhex==2.3.0 && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,119 @@
+--- a/ffemu/script.c
++++ b/ffemu/script.c
+@@ -452,6 +452,29 @@ static void da_transfer(bool write, unsigned int sector, const char *hex)
+     printf("\n");
+ }
+ 
++extern int trk_any, trk_size, trk_ids, trk_ticks;
++static void trk_transfer(bool write, unsigned int sector, const char *hex)
++{
++    static unsigned char buf[8192];
++    unsigned int i, b, cyl, side; int sel, n, rc; const char *image;
++    uint64_t t0 = emu_time_ns(), end = t0 + 2000000000u;
++    memset(buf, 0, sizeof(buf));
++    for (i = 0; write && (i < 512) && (sscanf(hex, "%2x%n", &b, &n) == 1); i++, hex += n) buf[i] = b;
++    trk_any = 1;
++    emu_da_start(write, sector, buf);
++    for (;;) {
++        emu_fdd_status(&cyl, &side, &sel, &image);
++        rc = emu_da_poll();
++        if ((rc != EMU_DA_busy) || !image || (emu_time_ns() >= end)) break;
++        run_for(1);
++    }
++    i = (emu_time_ns() - t0) / 1000000;
++    if (rc == EMU_DA_busy) { printf("trk: %s ms %u\n", image ? "timeout" : "notready", i); return; }
++    printf("trk: %s ms %u ids %d ticks %d data ", rc == EMU_DA_ok ? "ok" : "none", i, trk_ids, trk_ticks);
++    for (i = 0; !write && rc == EMU_DA_ok && i < trk_size; i++) printf("%02x", buf[i]);
++    printf("\n");
++}
++
+ /* What each option takes, a line each: its name, its kind, and its names
+  * and its flags after `+`, as the Flash mem dialog offers them. */
+ static void print_options(void)
+@@ -530,6 +553,8 @@ static void *script_thread(void *arg_sleep_ms)
+         } else if ((sscanf(line, "da %63s %u %n", arg, &i, &n) == 2)
+                    && (!strcmp(arg, "read") || !strcmp(arg, "write"))) {
+             da_transfer(!strcmp(arg, "write"), i, line + n);
++        } else if (sscanf(line, "trk %63s %u %n", arg, &i, &n) == 2) {
++            trk_transfer(!strcmp(arg, "write"), i, line + n);
+         } else if (!strcmp(line, "dump")) {
+             dump_display();
+         } else if (!strcmp(line, "osd")) {
+--- a/ffemu/stubs.c
++++ b/ffemu/stubs.c
+@@ -1104,6 +1104,7 @@ static volatile int da_state = EMU_DA_none;
+ static int da_write;
+ static unsigned int da_sector;
+ static unsigned char *da_buf;
++int trk_any, trk_size, trk_ids, trk_ticks, trk_track;
+ 
+ void emu_da_start(int write, unsigned int sector, unsigned char *buf)
+ {
+@@ -1139,29 +1140,40 @@ static bool_t da_serve(struct image *im)
+ {
+     struct image_buf *bc = &im->bufs.read_bc, *wr = &im->bufs.write_bc;
+     uint16_t *ring = bc->p, *out = wr->p;
+-    unsigned int nr = 0, len, i, track = im->cur_track, pr = 0;
++    unsigned int nr = 0, len, i, track = trk_any ? trk_track : im->cur_track, pr = 0;
+     uint32_t start = 0, pos = 0;
+-    uint8_t field[4 + 512 + 2] = { 0xa1, 0xa1, 0xa1, 0xfb };
++    uint8_t field[4 + 1024 + 2] = { 0xa1, 0xa1, 0xa1, 0xfb };
++    unsigned int stall = 0, sz = 512;
+     struct write *write;
+     uint16_t crc, x;
+ 
+-    if ((im->sync != SYNC_mfm) || image_setup_track(im, track, &start))
++    trk_ids = trk_size = 0;
++    if (image_setup_track(im, track, &start))
++        return FALSE;
++    trk_ticks = im->write_bc_ticks;
++    if (im->sync != SYNC_mfm)
+         return FALSE;
+     len = min_t(unsigned int, im->tracklen_bc / 16, DA_MAX_CELLS);
+     while (nr < len) {
++        if (bc->cons != bc->prod) stall = 0; else if (++stall > 20000) return FALSE;
+         for (; (bc->cons != bc->prod) && (nr < len); bc->cons += 16)
+             da_cells[nr++] = ring[(bc->cons / 16) & (bc->len/2 - 1)];
+         image_read_track(im);
+     }
++    for (pos = 0; (pos = da_find(nr, 0xfe, pos)) != 0; ) trk_ids++;
++    pos = 0;
+     do {
+         if ((pos = da_find(nr, 0xfe, pos)) == 0)
+             return FALSE;
+     } while (mfmtobin(da_cells[pos + 2]) != da_sector);
++    sz = 128u << mfmtobin(da_cells[pos + 3]);
++    if (mfmtobin(da_cells[pos]) != track>>1) return FALSE;
++    trk_size = sz;
+     if ((pos = da_find(nr, 0xfb, pos)) == 0)
+         return FALSE;
+ 
+     if (!da_write) {
+-        for (i = 0; i < 512; i++)
++        for (i = 0; i < sz; i++)
+             da_buf[i] = mfmtobin(da_cells[pos + i]);
+         image_setup_track(im, track, &start);
+         return TRUE;
+@@ -1199,15 +1211,20 @@ static bool_t da_handle(void)
+ {
+     struct track_info ti;
+     uint32_t start = 0;
++    bool_t in_da;
+ 
+     if (da_state != EMU_DA_busy)
+         return FALSE;
+     floppy_get_track(&ti);
+-    if (!ti.in_da_mode || (fw_image->cur_track>>1 != ti.cyl))
++    in_da = ti.in_da_mode;
++    if (!trk_any && (!ti.in_da_mode || (fw_image->cur_track>>1 != ti.cyl)))
++        return FALSE;
++    if (trk_any && (fw_image->cur_track>>1 != ti.cyl))
+         return FALSE;
++    trk_track = in_da ? fw_image->cur_track : ti.cyl*2 + ti.side;
+     da_state = da_serve(fw_image) ? EMU_DA_ok : EMU_DA_none;
+     floppy_get_track(&ti);
+-    return !ti.in_da_mode && image_setup_track(fw_image, ti.cyl*2, &start);
++    return in_da && !ti.in_da_mode && image_setup_track(fw_image, ti.cyl*2, &start);
+ }
+ #else
+ #define da_handle() FALSE

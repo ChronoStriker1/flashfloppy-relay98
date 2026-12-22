@@ -4,6 +4,9 @@ A host computer controls the drive over the ordinary floppy cable by stepping
 to cylinder 255 and reading and writing sectors there. This describes the stock
 FlashFloppy protocol briefly, and the extensions this build adds in full.
 
+[`tools/pc98sim/host.py`](../tools/pc98sim/host.py) is a small client in Python
+that uses most of the commands, and works as an example.
+
 Stock commands keep their numbers and layout. A host that knows only stock
 FlashFloppy works unchanged. The differences it can meet are listed under
 [Stock commands](#stock-commands-sector-0).
@@ -254,6 +257,8 @@ number, or `Ejected by host`, until a button is pressed.
 4. COMMIT with the final path. The folder must exist and the name must be free
    and be one the drive can mount.
 
+On the PC-9821 Cu10 a 1.2 MB image took 11 seconds, with `da-rate = 500`.
+
 Extra copies in WRITE repeat the window that many more times, up to 31, for
 images with long runs of the same 4096 bytes.
 
@@ -281,14 +286,18 @@ drive counts steps only while it is selected.
 To be sure that a reset or a power cycle never boots an image left selected:
 
 1. Put a small image that does nothing harmful when booted in the top folder of
-   the stick, for example `00SAFE.HDM`. An image whose first cylinder is
-   unformatted also does, see [RELAY98.md](RELAY98.md).
+   the stick. On a PC-98 use one that cannot boot at all, see
+   [The safe startup disk](PC98.md#the-safe-startup-disk).
 2. Set `image-on-startup = static` in FF.CFG and put its name in `INIT_A.CFG`.
 3. Select without the keep flag, and with an idle time.
+4. Before a planned reset, select the safe image, leave the track, and read a
+   sector of it to be sure.
 
 The drive then starts with that image, ready and within reach of the host. A
-*reset* without a power cycle does not restart the drive: the idle time and
-EJECT are what cover that case.
+*reset* without a power cycle does not restart the drive. Step 4 covers a planned
+one, and the idle time a crash. EJECT also leaves nothing to boot from, but a
+reset with an ejected drive, by command or by idle time, has not been tested on
+a real machine.
 
 With `image-on-startup = last` or `ejected-on-startup = yes` the drive can power
 on empty and not ready, where a BIOS that does not step such a drive cannot

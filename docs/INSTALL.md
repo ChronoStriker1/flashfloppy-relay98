@@ -6,10 +6,25 @@ The idle screen shows `32kB` or `64kB` for these.
 The update replaces the main firmware only. The part that performs updates, the
 bootloader, stays as it is. That is what makes going back possible.
 
+## Before you start
+
+- Check the files. In the folder with the `.upd` files and `SHA256SUMS`:
+
+  ```sh
+  sha256sum -c --ignore-missing SHA256SUMS
+  ```
+
+- Back up the stick.
+- Find out which data rates your computer reads, with the
+  [rate disk](TESTING.md#the-rate-disk). It works with the firmware you have.
+- Set up the stick as in [PC98.md](PC98.md). The files for this build do no harm
+  with the official firmware.
+
 ## Install
 
 1. On a computer, copy `flashfloppy-r98-1.upd` to the top folder of the USB
-   stick. Copy the official `FF_Gotek-3.42.upd` there as well. It is only for
+   stick. Copy the official `FF_Gotek-3.42.upd` there as well. Both are in
+   [`release/r98-1`](../release/r98-1), or on the release page. It is only for
    going back. The drive takes the file whose name starts with `flashfloppy-`
    first, and there must be only one of those.
    **Check that these two are the only `.upd` files in the top folder.** Delete
@@ -41,10 +56,11 @@ On a 128x32 OLED the updater of v3.42 shows this. The times are estimates.
 If it stays at `[USB]` for 30 seconds, pull the stick out and put it back.
 Nothing has been erased at that point.
 
-With no stick in the drive, the version stays on the display.
-If it shows `3.42` there, the drive has an older updater that knows only the
-`FF_Gotek` name. Nothing is lost. Put `FF_Gotek-r98-1.upd` on the stick as the
-only `.upd` file and repeat the steps.
+To see which firmware runs, switch on without a stick. The display then stays at
+`FlashFloppy` and the version. If that is still `3.42` after the update, the
+updater is older than v3.31. It knows only the `FF_Gotek` name and has installed
+the official file again. Nothing is lost. Put `FF_Gotek-r98-1.upd` on the stick
+as the only `.upd` file and repeat the steps.
 
 The `.upd` files do no harm on the stick. The drive reads them only when both
 buttons are held.
