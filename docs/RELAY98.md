@@ -34,6 +34,36 @@ Its controller reads double density at 300 kbps, by the measured step times.
 | `dd-rate` | `300` | 640 kB and 720 kB images are unreadable at 250 |
 | `da-rate` | `500`, or `300` | Images at 500 are proven to read on this machine. 300 suits software that uses the double-density mode |
 
+## Testing the data rates on stock firmware
+
+`scripts/rate_disk.py` turns a safe startup disk into one that also tests data
+rates, so that they are known before anything is flashed. It needs an image of
+1,261,568 bytes whose cylinders 70 to 76 are empty.
+
+```sh
+python3 scripts/rate_disk.py 00SAFE.HDM <folder>
+```
+
+This makes `00SAFE.r300.img` and `IMG.CFG`. Both go in the top folder of the
+stick, or `IMG.CFG` into the folder `FF` if there is one. Cylinders 0 to 69 come
+off the drive bit for bit as those of the original, so the disk boots the same.
+
+| Cylinder | Sectors | Data rate | Turn | Stands for |
+|---|---|---|---|---|
+| 70, 71 | 1 to 8, 512 bytes | 300 kbps | 167 ms | 640 kB image with `dd-rate = 300` |
+| 72 | 0 to 8, 512 bytes | 300 kbps | 167 ms | Direct Access with `da-rate = 300` |
+| 73 | 0 to 8, 512 bytes | 500 kbps | 100 ms | Direct Access with `da-rate = 500` |
+| 74 | 0 to 8, 512 bytes | 250 kbps | 200 ms | Direct Access of stock firmware |
+| 75, 76 | 1 to 8, 1024 bytes | 500 kbps | 167 ms | Any 1.2 MB image |
+
+Each sector begins with a line of text such as
+`CYL 73 HEAD 0 SECTOR 4 RATE 500 RPM 600`. The script prints where each track is
+in the file. Read head 0. To test writing, write sector 0 of head 1, read it
+back, and compare. The image must not be read-only for that.
+
+A drive that reads cylinder 73 can use `da-rate = 500`, and one that reads
+cylinder 72 can use `da-rate = 300`.
+
 ## Memory
 
 The main stack is 1536 bytes, not 1024. Direct Access runs file operations from
@@ -61,6 +91,7 @@ stick no longer mounts on such a drive. Stock mounts up to about 354.
 ## Tests
 
 `make tests VER=<version>` runs everything. New here are `tests/test_da.c`,
-`tests/test_d88.c`, `tests/integration/test_da.py` and
-`tests/integration/test_d88.py`. `D88_DIR=<folder>` with the unit test program
-reads and writes every D88 file in that folder, in memory only.
+`tests/test_d88.c`, `tests/test_imgcfg.c`, `tests/integration/test_da.py` and
+`tests/integration/test_d88.py`. With the unit test program, `D88_DIR=<folder>`
+reads and writes every D88 file in that folder, in memory only, and
+`RATE_DIR=<folder>` checks what `scripts/rate_disk.py` made there.

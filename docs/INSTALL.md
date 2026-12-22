@@ -8,9 +8,10 @@ bootloader, stays as it is. That is what makes going back possible.
 
 ## Install
 
-1. On a computer, copy `FF_Gotek-r98-1.upd` to the top folder of the USB stick.
-   There must be no other file there whose name starts with `FF_Gotek` or
-   `flashfloppy-` and ends in `.upd`.
+1. On a computer, copy `flashfloppy-r98-1.upd` to the top folder of the USB
+   stick. Copy the official `FF_Gotek-3.42.upd` there as well. It is only for
+   going back. The drive takes the file whose name starts with `flashfloppy-`
+   first, and there must be only one of those.
 2. Switch the PC off. Put the stick in the Gotek.
 3. Hold both Gotek buttons down, and switch the PC on while holding them.
 4. When the display shows `FF Update Flash`, let go of both buttons.
@@ -21,23 +22,31 @@ Do not switch off while the display shows `CLR` or `PRG`. If it happens anyway,
 nothing is lost for good: see below.
 
 The new version shows as `r98-1` on the idle screen when no stick is inserted.
-Delete the `.upd` file from the stick when convenient. It does no harm there.
+If it shows `3.42` there, the drive has an older updater that knows only the
+`FF_Gotek` name. Nothing is lost. Put `FF_Gotek-r98-1.upd` on the stick as the
+only `.upd` file and repeat the steps.
+
+The `.upd` files do no harm on the stick. The drive reads them only when both
+buttons are held.
 
 If the drive has a knob, pressing the knob counts as both buttons.
 
 ## Go back to the official firmware
 
-Do the same steps with an official file from the FlashFloppy downloads page in
-place of `FF_Gotek-r98-1.upd`, for example `flashfloppy-3.44.upd`. Settings and
-images on the stick are kept. The settings that the drive stores inside itself
-are read by v3.42, v3.44 and this build alike.
+1. On a computer, delete `flashfloppy-r98-1.upd` from the stick and leave
+   `FF_Gotek-3.42.upd` there.
+2. Do steps 2 to 5 above again.
+
+Any official file from the FlashFloppy downloads page works in the same way.
+Settings and images on the stick are kept. The settings that the drive stores
+inside itself are read by v3.42, v3.44 and this build alike.
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
 | `E01` | The `.upd` file is not on the stick, or not in the top folder |
-| `E02` | There is more than one `.upd` file. Leave only one |
+| `E02` | There is more than one file whose name starts with `flashfloppy-`, or with `FF_Gotek` if there is none of the first kind. Leave only one |
 | `E03`, `E04` | The file is damaged or for another chip. Copy it again |
 | `E05` | Writing failed. Repeat the update |
 | `FF Update Flash` at every power-on | The main firmware is missing, after an interrupted update. Put one good `.upd` on the stick, press both buttons together and let go |

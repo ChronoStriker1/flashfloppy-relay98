@@ -335,15 +335,18 @@ void fatfs_from_slot(FIL *file, const struct slot *slot, BYTE mode)
     file->dir_ptr = slot->dir_ptr;
 }
 
-/* No IMG.CFG on the test drive. */
 bool_t get_img_cfg(struct slot *slot)
 {
-    return FALSE;
-}
+    FIL f;
 
-int get_next_opt(struct opts *opts)
-{
-    return OPT_eof;
+    if (f_open(&f, "IMG.CFG", FA_READ) != FR_OK)
+        return FALSE;
+    memset(slot, 0, sizeof(*slot));
+    slot->attributes = f.obj.attr;
+    slot->firstCluster = f.obj.sclust;
+    slot->size = f.obj.objsize;
+    f_close(&f);
+    return TRUE;
 }
 
 /*
