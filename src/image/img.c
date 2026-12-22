@@ -21,6 +21,7 @@ static const struct image_handler *raw_open(struct image *im);
 static const struct image_handler raw_image_handler;
 static const struct image_handler raw_extend_image_handler;
 static const struct image_handler xdf_image_handler;
+static const struct image_handler d88_image_handler;
 static void mfm_prep_track(struct image *im);
 static bool_t mfm_read_track(struct image *im);
 static void fm_prep_track(struct image *im);
@@ -1548,6 +1549,127 @@ static void xdf_setup_track(
     raw_setup_track(im, track, start_pos);
 }
 
+struct d88_info {
+    uint8_t hd;
+#define D88_MAX_SECS 64
+    uint32_t offs[D88_MAX_SECS];
+    struct raw_sec_id ids[D88_MAX_SECS];
+};
+
+#define D88_TRK_TABLE 0x20
+#define D88_TRKS      164
+
+static uint32_t d88_track_offset(struct image *im, unsigned int idx)
+{
+    uint32_t off;
+    F_lseek(&im->fp, D88_TRK_TABLE + idx * sizeof(off));
+    F_read(&im->fp, &off, sizeof(off), NULL);
+    return le32toh(off);
+}
+
+static void d88_load_track(struct image *im, unsigned int idx)
+{
+    struct d88_info *d88 = im->img.heap_bottom;
+    struct raw_trk *trk = im->img.trk_info;
+    struct raw_sec *sec = im->img.sec_info_base;
+    struct {
+        uint8_t chrn[4];
+        uint16_t nr_secs;
+        uint8_t density, deleted, status, reserved[5];
+        uint16_t size;
+    } hdr;
+    uint32_t pos = 0, len = 146;
+    unsigned int i, nr = 1;
+
+    memset(trk, 0, sizeof(*trk));
+    trk->interleave = 1;
+    trk->has_iam = TRUE;
+    trk->gap_2 = trk->gap_3 = trk->gap_4a = -1;
+    trk->data_rate = d88->hd ? 500 : 250;
+
+    im->img.trk_off = d88_track_offset(im, idx);
+    if (im->img.trk_off == 0)
+        nr = 0;
+
+    for (i = 0; i < nr; i++) {
+        F_lseek(&im->fp, im->img.trk_off + pos);
+        F_read(&im->fp, &hdr, sizeof(hdr), NULL);
+        if (i == 0) {
+            nr = le16toh(hdr.nr_secs);
+            trk->is_fm = !!(hdr.density & 0x40);
+        }
+        pos += sizeof(hdr);
+        hdr.size = le16toh(hdr.size);
+        if ((trk->nr_sectors == D88_MAX_SECS)
+            || ((pos + hdr.size) > 0xffff)
+            || ((im->img.trk_off + pos + hdr.size) > f_size(&im->fp)))
+            break;
+        if (hdr.size >= 128) {
+            struct raw_sec_id *id = &d88->ids[trk->nr_sectors];
+            memcpy(id->chrn, hdr.chrn, sizeof(id->chrn));
+            id->mark = (hdr.deleted == 0x10) ? 0xf8 : 0xfb;
+            id->bad = (hdr.status == 0xa0) ? RAW_BAD_id
+                : (hdr.status == 0xb0) ? RAW_BAD_data : 0;
+            sec->r = hdr.chrn[2];
+            for (sec->n = 0; (sec->n < 6) && (sec_sz(sec->n+1) <= hdr.size); )
+                sec->n++;
+            sec++;
+            d88->offs[trk->nr_sectors++] = pos;
+            len += (hdr.size << trk->is_fm) + 62;
+        }
+        pos += hdr.size;
+    }
+
+    trk->data_rate >>= trk->is_fm;
+    trk->rpm = (d88->hd && (len <= 500000/8/6)) ? 360 : 300;
+}
+
+const struct image_handler *pc98d88_open(struct image *im)
+{
+    struct d88_info *d88;
+    uint8_t info[2];
+    uint32_t off, first = ~0u;
+    unsigned int i;
+
+    F_lseek(&im->fp, 0x1a);
+    F_read(&im->fp, info, sizeof(info), NULL);
+
+    for (i = 0; (i < D88_TRKS) && ((D88_TRK_TABLE + i*4) < first); i++) {
+        if ((off = d88_track_offset(im, i)) != 0) {
+            first = min_t(uint32_t, first, off);
+            im->nr_cyls = i/2 + 1;
+        }
+    }
+    im->nr_sides = 2;
+    if (info[0] != 0)
+        im->slot->attributes |= AM_RDO;
+    if (info[1] == 0x00)
+        im->step = 2;
+
+    init_track_map(im);
+    add_track_layout(im, D88_MAX_SECS, 0);
+    d88 = (struct d88_info *)align_p(im->img.heap_bottom) - 1;
+    check_p(d88, im);
+    d88->hd = (info[1] == 0x20);
+    im->img.file_sec_offsets = d88->offs;
+    im->img.sec_ids = d88->ids;
+
+    d88_load_track(im, 0);
+    raw_open(im);
+    return &d88_image_handler;
+}
+
+static void d88_setup_track(
+    struct image *im, uint16_t track, uint32_t *start_pos)
+{
+    unsigned int idx = (track / (2*im->step)) * 2 + ((track ^ im->hswap) & 1);
+
+    if (idx != im->cur_track)
+        d88_load_track(im, idx);
+
+    raw_setup_track(im, track, start_pos);
+}
+
 static const struct image_handler raw_image_handler = {
     .setup_track = raw_setup_track,
     .read_track = raw_read_track,
@@ -1565,6 +1687,13 @@ static const struct image_handler raw_extend_image_handler = {
 
 static const struct image_handler xdf_image_handler = {
     .setup_track = xdf_setup_track,
+    .read_track = raw_read_track,
+    .rdata_flux = bc_rdata_flux,
+    .write_track = raw_write_track,
+};
+
+static const struct image_handler d88_image_handler = {
+    .setup_track = d88_setup_track,
     .read_track = raw_read_track,
     .rdata_flux = bc_rdata_flux,
     .write_track = raw_write_track,
@@ -1861,7 +1990,7 @@ static bool_t raw_write_track(struct image *im)
     if (flush)
         p = (write->bc_end + 15) / 16;
 
-    while ((int16_t)(p - c) > 128) {
+    while ((int16_t)(p - c) > ((flush && im->img.decode_pos) ? 0 : 128)) {
 
         if (im->img.decode_pos == 0) {
 
@@ -2088,6 +2217,20 @@ static void img_fetch_data(struct image *im)
     process_data(im, buf, len);
 
     rd->prod++;
+}
+
+static const struct raw_sec_id *get_sec_id(
+    struct image *im, struct raw_sec *sec, struct raw_sec_id *id)
+{
+    if (im->img.sec_ids)
+        return &im->img.sec_ids[sec - im->img.sec_info];
+    id->chrn[0] = im->cur_track/2;
+    id->chrn[1] = im->img.trk->head ? im->img.trk->head-1 : im->cur_track&1;
+    id->chrn[2] = sec->r;
+    id->chrn[3] = sec->n;
+    id->mark = 0xfb;
+    id->bad = 0;
+    return id;
 }
 
 static void *align_p(void *p)
@@ -2388,12 +2531,12 @@ static bool_t mfm_read_track(struct image *im)
     } else {
         struct raw_sec *sec = &im->img.sec_info[im->img.sec_map[(
                     im->img.decode_pos-1)>>2]];
+        struct raw_sec_id _id;
+        const struct raw_sec_id *id = get_sec_id(im, sec, &_id);
         switch ((im->img.decode_pos - 1) & 3) {
         case 0: /* IDAM */ {
-            uint8_t c = im->cur_track/2;
-            uint8_t h = trk->head ? trk->head-1 : im->cur_track&1;
-            uint8_t idam[8] = { 0xa1, 0xa1, 0xa1, 0xfe,
-                                c, h, sec->r, sec->n };
+            uint8_t idam[8] = { 0xa1, 0xa1, 0xa1, 0xfe };
+            memcpy(&idam[4], id->chrn, 4);
             if (bc_space < im->img.idam_sz)
                 return FALSE;
             for (i = 0; i < MFM_GAP_SYNC; i++)
@@ -2403,6 +2546,8 @@ static bool_t mfm_read_track(struct image *im)
             for (; i < 8; i++)
                 emit_byte(idam[i]);
             crc = crc16_ccitt(idam, sizeof(idam), 0xffff);
+            if (id->bad & RAW_BAD_id)
+                crc = ~crc;
             emit_byte(crc >> 8);
             emit_byte(crc);
             for (i = 0; i < im->img.post_crc_syncs; i++)
@@ -2418,8 +2563,8 @@ static bool_t mfm_read_track(struct image *im)
                 emit_byte(0x00);
             for (i = 0; i < 3; i++)
                 emit_raw(0x4489);
-            emit_byte(0xfb);
-            im->img.crc = MFM_DAM_CRC;
+            emit_byte(id->mark);
+            im->img.crc = (id->mark == 0xfb) ? MFM_DAM_CRC : MFM_DDAM_CRC;
             break;
         }
         case 2: /* Data */ {
@@ -2444,6 +2589,8 @@ static bool_t mfm_read_track(struct image *im)
             if (bc_space < im->img.dam_sz_post)
                 return FALSE;
             crc = im->img.crc;
+            if (id->bad & RAW_BAD_data)
+                crc = ~crc;
             emit_byte(crc >> 8);
             emit_byte(crc);
             for (i = 0; i < im->img.post_crc_syncs; i++)
@@ -2601,11 +2748,12 @@ static bool_t fm_read_track(struct image *im)
     } else {
         struct raw_sec *sec = &im->img.sec_info[im->img.sec_map[(
                     im->img.decode_pos-1)>>2]];
+        struct raw_sec_id _id;
+        const struct raw_sec_id *id = get_sec_id(im, sec, &_id);
         switch ((im->img.decode_pos - 1) & 3) {
         case 0: /* IDAM */ {
-            uint8_t c = im->cur_track/2;
-            uint8_t h = trk->head ? trk->head-1 : im->cur_track&1;
-            uint8_t idam[5] = { 0xfe, c, h, sec->r, sec->n };
+            uint8_t idam[5] = { 0xfe };
+            memcpy(&idam[1], id->chrn, 4);
             if (bc_space < im->img.idam_sz)
                 return FALSE;
             for (i = 0; i < FM_GAP_SYNC; i++)
@@ -2614,6 +2762,8 @@ static bool_t fm_read_track(struct image *im)
             for (i = 1; i < 5; i++)
                 emit_byte(idam[i]);
             crc = crc16_ccitt(idam, sizeof(idam), 0xffff);
+            if (id->bad & RAW_BAD_id)
+                crc = ~crc;
             emit_byte(crc >> 8);
             emit_byte(crc);
             for (i = 0; i < trk->gap_2; i++)
@@ -2625,8 +2775,8 @@ static bool_t fm_read_track(struct image *im)
                 return FALSE;
             for (i = 0; i < FM_GAP_SYNC; i++)
                 emit_byte(0x00);
-            emit_raw(fm_sync(0xfb, FM_SYNC_CLK));
-            im->img.crc = FM_DAM_CRC;
+            emit_raw(fm_sync(id->mark, FM_SYNC_CLK));
+            im->img.crc = (id->mark == 0xfb) ? FM_DAM_CRC : FM_DDAM_CRC;
             break;
         }
         case 2: /* Data */ {
@@ -2651,6 +2801,8 @@ static bool_t fm_read_track(struct image *im)
             if (bc_space < im->img.dam_sz_post)
                 return FALSE;
             crc = im->img.crc;
+            if (id->bad & RAW_BAD_data)
+                crc = ~crc;
             emit_byte(crc >> 8);
             emit_byte(crc);
             for (i = 0; i < trk->gap_3; i++)

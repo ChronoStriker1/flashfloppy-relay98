@@ -24,6 +24,7 @@ image_open_fn mbd_open;
 image_open_fn mgt_open;
 image_open_fn pc98fdi_open;
 image_open_fn pc98hdm_open;
+image_open_fn pc98d88_open;
 image_open_fn trd_open;
 image_open_fn opd_open;
 image_open_fn ssd_open;
@@ -47,6 +48,7 @@ const struct image_type image_type[] = {
     { "d81", d81_open },
     { "dsk", dsk_open },
     { "hdm", pc98hdm_open },
+    { "d88", pc98d88_open },
     { "hfe", hfe_open },
     { "img", img_open },
     { "ima", img_open },

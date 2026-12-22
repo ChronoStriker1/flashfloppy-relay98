@@ -35,6 +35,11 @@ int ft_check_str(const char *file, int line, const char *a_expr,
 const char *ft_fw_log(void);
 void ft_fw_log_clear(void);
 
+/* The next file of the directory that environment variable @env names, read
+ * into @buf: returns its name, or NULL after the last, or if @env is unset. */
+const char *ft_next_file(const char *env, void *buf, unsigned long max,
+                         unsigned long *len);
+
 #define TEST(name)                                                  \
     static void ft_test_##name(void);                               \
     static void __attribute__((constructor)) ft_reg_##name(void)    \

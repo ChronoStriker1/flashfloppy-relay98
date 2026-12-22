@@ -14,6 +14,7 @@
  * See the file COPYING for more details, or visit <http://unlicense.org>.
  */
 
+#include <dirent.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -49,6 +50,32 @@ void ft_register(const char *name, void (*fn)(void))
     tests[nr_tests].name = name;
     tests[nr_tests].fn = fn;
     nr_tests++;
+}
+
+const char *ft_next_file(const char *env, void *buf, unsigned long max,
+                         unsigned long *len)
+{
+    static DIR *dir;
+    static char path[4096];
+    const char *top = getenv(env);
+    struct dirent *ent;
+    FILE *f;
+
+    if ((top == NULL) || ((dir == NULL) && ((dir = opendir(top)) == NULL)))
+        return NULL;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.')
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", top, ent->d_name);
+        if ((f = fopen(path, "rb")) == NULL)
+            continue;
+        *len = fread(buf, 1, max, f);
+        fclose(f);
+        return ent->d_name;
+    }
+    closedir(dir);
+    dir = NULL;
+    return NULL;
 }
 
 static void vfail(const char *file, int line, const char *fmt, va_list ap)

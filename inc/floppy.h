@@ -86,6 +86,14 @@ struct raw_sec {
     uint8_t n; /* 3 bits */
 };
 
+struct raw_sec_id {
+    uint8_t chrn[4];
+    uint8_t mark;
+    uint8_t bad;
+#define RAW_BAD_id   1
+#define RAW_BAD_data 2
+};
+
 struct raw_trk {
     uint16_t nr_sectors;
     uint16_t sec_off;
@@ -112,6 +120,9 @@ struct img_image {
     /* If not NULL, replaces the default method for finding sector data. 
      * Sector data is at trk_off + file_sec_offsets[i]. */
     uint32_t *file_sec_offsets;
+    /* If not NULL, replaces the ID and data address marks that are made up
+     * from the track number and struct raw_sec. */
+    const struct raw_sec_id *sec_ids;
     /* Delay start of track this many bitcells past index. */
     uint32_t track_delay_bc;
     uint16_t gap_4;
@@ -302,7 +313,9 @@ void mfm_to_bin(const void *in, void *out, unsigned int nr);
 void mfm_ring_to_bin(const uint16_t *ring, unsigned int mask,
                      unsigned int idx, void *out, unsigned int nr);
 #define MFM_DAM_CRC  0xe295 /* 0xa1, 0xa1, 0xa1, 0xfb */
+#define MFM_DDAM_CRC 0xd2f6 /* 0xa1, 0xa1, 0xa1, 0xf8 */
 #define FM_DAM_CRC   0xbf84 /* 0xfb */
+#define FM_DDAM_CRC  0x8fe7 /* 0xf8 */
 
 /* FM conversion. */
 #define FM_SYNC_CLK 0xc7
