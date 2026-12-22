@@ -253,6 +253,12 @@ static const struct emu_named interface_names[] = {
     { "jppc", FINTF_JPPC }, { "jppc-hdout", FINTF_JPPC_HDOUT },
     { "akai-s950", FINTF_JPPC_HDOUT }, { "amiga", FINTF_AMIGA }
 };
+static const struct emu_named dd_rate_names[] = {
+    { "250", 250 }, { "300", 300 }
+};
+static const struct emu_named da_rate_names[] = {
+    { "250", 250 }, { "300", 300 }, { "500", 500 }
+};
 static const struct emu_named host_names[] = {
     { "acorn", HOST_acorn }, { "akai", HOST_akai }, { "casio", HOST_casio },
     { "dec", HOST_dec }, { "ensoniq", HOST_ensoniq },
@@ -370,6 +376,8 @@ static const struct emu_option_info info[OPT_nr] = {
     [OPT_nav_scroll_pause] = NUMBER,
     [OPT_hfe_step] = NUMBER,
     [OPT_hfe_rpm] = NUMBER,
+    [OPT_dd_rate] = NAMED(dd_rate_names),
+    [OPT_da_rate] = NAMED(da_rate_names),
     [OPT_step_volume] = NUMBER,
     [OPT_notify_volume] = {
         .kind = EMU_KIND_number, FLAGS(notify_flags),

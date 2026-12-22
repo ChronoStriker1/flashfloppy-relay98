@@ -1,0 +1,58 @@
+# What differs from upstream FlashFloppy
+
+## Base
+
+The base is upstream `master` at c4cbabf, 173 commits after v3.44. Compared with
+the v3.44 release it has unit tests, an emulator of the whole drive (`ffemu`)
+and more free flash, and all three were needed for this work. The official
+v3.44 and v3.42 files are the fallback.
+
+## Changes
+
+| Change | Where | Behaviour without a host that uses it |
+|---|---|---|
+| Host control over the floppy cable: list, read, check, select by path, eject, insert, rescan, upload. See [DIRECT_ACCESS.md](DIRECT_ACCESS.md) | `src/image/da.c`, `src/main.c` | None. It answers only on cylinders 254 and 255 |
+| Direct Access also answers with no image mounted | `src/main.c`, `src/floppy.c` | None |
+| An image selected by the host is recorded as ejected unless asked otherwise | `src/main.c` | None |
+| `By host` and `Ejected by host` on the display | `src/main.c` | None |
+| The drive stays ready until a seek out of Direct Access has ended | `src/main.c` | The image returns 50 ms later than before |
+| `da-rate` in FF.CFG: Direct Access at 250, 300 or 500 kbps | `src/image/da.c` | None. The default is 250, as before |
+| `dd-rate` in FF.CFG: double-density images at 360 RPM, and D88 ones, at 250 or 300 kbps | `src/image/img.c` | None. The default is 250, as before |
+| D88 images, read and write | `src/image/img.c` | Files ending in `.d88` now appear in the menu |
+| Folder paths in IMAGE_A.CFG and INIT_A.CFG also work on 3-digit displays | `src/main.c` | They used to be refused there |
+| The end of a sector is no longer lost on writes to image files whose sectors do not start at a multiple of 512 bytes | `src/image/img.c` | A fix. HDM, FDI with a 4096-byte header and IMG were never affected |
+
+No existing option of FF.CFG changed its meaning. Older firmware ignores the two
+new ones.
+
+## Settings for the PC-9821 Cu10
+
+Its controller reads double density at 300 kbps, by the measured step times.
+
+| Option | Value | Why |
+|---|---|---|
+| `dd-rate` | `300` | 640 kB and 720 kB images are unreadable at 250 |
+| `da-rate` | `500`, or `300` | Images at 500 are proven to read on this machine. 300 suits software that uses the double-density mode |
+
+## D88 notes
+
+- Sectors with a deleted mark, a bad ID or data checksum, an unusual ID, a
+  repeated ID or mixed sizes appear to the PC as they do on the original disk.
+- A track with both FM and MFM sectors appears wholly in the density of its
+  first sector.
+- Sectors stored with no data are left out. At most 64 sectors of a track are
+  used.
+- Only the first disk of a file that holds several is used.
+- Writing changes sector data only. A sector stored as bad stays bad.
+- 2HD tracks turn at 360 RPM. Tracks too long for that, such as 18 sectors of
+  512 bytes, turn at 300 RPM. 2DD and 2D tracks turn at 300 RPM with
+  `dd-rate = 250` and at 360 RPM with `dd-rate = 300`. A 2D image takes two head
+  steps to a cylinder, as a 40-track disk does in an 80-track drive.
+- NFD, DCP, DCU and FDD images are not supported.
+
+## Tests
+
+`make tests VER=<version>` runs everything. New here are `tests/test_da.c`,
+`tests/test_d88.c`, `tests/integration/test_da.py` and
+`tests/integration/test_d88.py`. `D88_DIR=<folder>` with the unit test program
+reads and writes every D88 file in that folder, in memory only.

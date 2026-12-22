@@ -3227,6 +3227,7 @@ static const char * const fd_places[] = {
     "display-probe-ms", "",
     "oled-contrast", "",
     "hfe-step", "hfe-rpm", "",
+    "dd-rate", "da-rate", "",
     "da-report-version", "",
     "extend-image"
 };

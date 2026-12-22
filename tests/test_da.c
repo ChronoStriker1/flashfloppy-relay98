@@ -202,6 +202,28 @@ TEST(da_ext_block)
     CHECK_EQ(ext(0x83, 0, 0, 1, 0, "SAFE.IMG"), 0x40);
 }
 
+/* Cells of 2 us at 250 kbit/s, 120 ticks of the 72 MHz sample clock at 300,
+ * and 1 us at 500, twice that in FM; read, and commands taken, at each. */
+TEST(da_rates)
+{
+    static const struct { uint16_t rate, mfm, fm; } r[] = {
+        { 250, 144, 288 }, { 300, 120, 240 }, { 500, 72, 144 } };
+    unsigned int i;
+
+    mount();
+    CHECK_EQ(ff_cfg.da_rate, 250);
+    for (i = 0; i < ARRAY_SIZE(r); i++) {
+        mount();
+        ff_cfg.da_rate = r[i].rate;
+        start();
+        CHECK_EQ(ext(0x82, 0, 0, 0, 0, "/"), 0);
+        CHECK_EQ(im->write_bc_ticks, r[i].mfm);
+        CHECK_EQ(im->ticks_per_cell, r[i].mfm * 16);
+        CHECK_EQ(trk_read(254*2, TRUE), 5);
+        CHECK_EQ(im->write_bc_ticks, r[i].fm);
+    }
+}
+
 TEST(da_list)
 {
     unsigned int i, pos, nr = 0, pages = 0;
@@ -220,7 +242,7 @@ TEST(da_list)
     do {
         CHECK_EQ(ext(0x82, 0, from, 0, 0, "/"), 0);
         for (pos = 0; ; ) {
-            const uint8_t *e = &trk[1][pos];
+            const uint8_t *e = (const uint8_t *)trk + 512 + pos;
             const char *n = (const char *)e + 8;
             if (get16(e) == 0)
                 break;

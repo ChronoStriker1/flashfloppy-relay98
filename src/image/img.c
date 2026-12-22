@@ -1585,7 +1585,7 @@ static void d88_load_track(struct image *im, unsigned int idx)
     trk->interleave = 1;
     trk->has_iam = TRUE;
     trk->gap_2 = trk->gap_3 = trk->gap_4a = -1;
-    trk->data_rate = d88->hd ? 500 : 250;
+    trk->data_rate = d88->hd ? 500 : ff_cfg.dd_rate;
 
     im->img.trk_off = d88_track_offset(im, idx);
     if (im->img.trk_off == 0)
@@ -1621,7 +1621,8 @@ static void d88_load_track(struct image *im, unsigned int idx)
     }
 
     trk->data_rate >>= trk->is_fm;
-    trk->rpm = (d88->hd && (len <= 500000/8/6)) ? 360 : 300;
+    trk->rpm = (d88->hd ? (len <= 500000/8/6) : (ff_cfg.dd_rate != 250))
+        ? 360 : 300;
 }
 
 const struct image_handler *pc98d88_open(struct image *im)
@@ -2433,6 +2434,8 @@ static void mfm_prep_track(struct image *im)
                 break;
         }
         trk->data_rate = 125u << i; /* DD=250, HD=500, ED=1000 */
+        if ((i == 1) && (trk->rpm == 360))
+            trk->data_rate = ff_cfg.dd_rate;
     }
 
     if (auto_gap_2 && (trk->data_rate >= 1000)) {

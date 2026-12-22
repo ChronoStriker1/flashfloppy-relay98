@@ -294,6 +294,21 @@ class DirectAccess(fr.Case, unittest.TestCase):
         self.run_da(MOUNTED + ENTER + READ + OUT
                     + ["wait 5000 log Name: 'A'", "sleep 300"])
 
+    def test_seek_out_stays_ready(self):
+        """The image goes out and back in only once the seek is over: a drive
+        that is not ready in mid-seek fails the seek on some hosts."""
+        half = ["key step", "sleep 4"] * 100
+        r, _ = self.run_da(MOUNTED + ENTER + READ + ["key dir"] + half
+                           + ["log", "wait 5000 log Name: 'A'"])
+        self.assertEqual(r.stdout.count("Name: 'A' Type"), 1, r.report())
+
+    def test_rate(self):
+        r, st = self.run_da(
+            MOUNTED + ENTER + READ + select("/M.HDM") + LEAVE
+            + ["wait 5000 log Name: 'M'"],
+            flash=LCD_FLASH + ["da-rate = 500"])
+        self.assertEqual(st[1].result, 0)
+
     def test_indexed(self):
         """No paths where slots are numbered files."""
         r, st = self.run_da(

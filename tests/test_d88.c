@@ -191,6 +191,46 @@ TEST(d88_2dd)
     check_track(4, TRUE, 16, 0, 4, DD_300/2);
 }
 
+/* The same for a host that reads double density at 360 RPM: tracks of 1/6 s
+ * at 300 kbit/s hold as many cells as those of 1/5 s at 250 kbit/s. */
+TEST(d88_2dd_360)
+{
+    static const uint8_t clk[] = { 72 * 500 / 300 };
+
+    d88_begin(MEDIA_2DD);
+    plain_track(0, FALSE, 16, 1);
+    plain_track(1, FALSE, 9, 2);
+    put32(&d88[0x1c], d88_len);
+    drive_reset();
+    ff_cfg.dd_rate = 300;
+    drive_add("T.D88", d88, d88_len);
+    REQUIRE(image_mount("T.D88") == FR_OK);
+    check_track(0, FALSE, 16, 1, 0, DD_300);
+    CHECK_EQ(im->stk_per_rev, stk_ms(200) * 5 / 6);
+    CHECK_EQ(im->write_bc_ticks, clk[0]);
+    check_track(1, FALSE, 9, 2, 1, DD_300);
+}
+
+/* A 640 kB HDM image: 250 kbit/s, or 300 where the host needs it. */
+TEST(hdm_640k_rate)
+{
+    memset(d88, 0xe5, 655360);
+    drive_reset();
+    drive_add("T.HDM", d88, 655360);
+    REQUIRE(image_mount("T.HDM") == FR_OK);
+    CHECK_EQ(trk_read(0, FALSE), 8);
+    CHECK_EQ(im->write_bc_ticks, 144);
+
+    drive_reset();
+    ff_cfg.dd_rate = 300;
+    drive_add("T.HDM", d88, 655360);
+    REQUIRE(image_mount("T.HDM") == FR_OK);
+    CHECK_EQ(trk_read(0, FALSE), 8);
+    CHECK_EQ(im->write_bc_ticks, 120);
+    CHECK_EQ(im->stk_per_rev, stk_ms(200) * 5 / 6);
+    CHECK((trk_nr_cells >= DD_300) && (trk_nr_cells < DD_300 + 32));
+}
+
 TEST(d88_2d)
 {
     unsigned int i;

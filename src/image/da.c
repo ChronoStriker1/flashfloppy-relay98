@@ -398,12 +398,12 @@ static void da_seek_track(struct image *im, uint16_t track)
     case DA_SD_FM_CYL:
         dass->nr_sec = 4;
         im->sync = SYNC_fm;
-        im->write_bc_ticks = sampleclk_us(4);
+        im->write_bc_ticks = sampleclk_us(1000) / ff_cfg.da_rate;
         break;
     default:
         dass->nr_sec = 8;
         im->sync = SYNC_mfm;
-        im->write_bc_ticks = sampleclk_us(2);
+        im->write_bc_ticks = sampleclk_us(500) / ff_cfg.da_rate;
         break;
     }
 

@@ -12,7 +12,7 @@ FlashFloppy works unchanged. The differences it can meet are listed under
 
 | | Cylinder 255 | Cylinder 254 |
 |---|---|---|
-| Encoding | MFM, 250 kbps | FM, 125 kbps |
+| Encoding | MFM, 250 kbps unless changed | FM, half that rate |
 | Side | 0 | 0 |
 | Sectors | 0 to 8, 512 bytes | 0 to 4, 512 bytes |
 | Extensions | yes | status block only |
@@ -20,12 +20,24 @@ FlashFloppy works unchanged. The differences it can meet are listed under
 Sector 0 is read for status and written to give a command. Sectors 1 to 8 are a
 data window. Each sector's ID carries C=255 (or 254), H=0, R=the sector, N=2.
 
+`da-rate` in FF.CFG sets the rate: 250, as stock, 300 or 500. A PC-98 whose
+drive always turns at 360 RPM, such as the PC-9821 Cu10, reads double density at
+300 kbps and cannot find the sectors at 250. With 500 the host reads the track
+in its high-density mode. The sectors are the same at every rate, and one
+revolution takes 200, 167 or 100 ms. A host that tries both of its modes works
+with any setting that suits its controller.
+
 All numbers are little endian. All commands start with the 8 bytes
 `HxCFEDA\0`. A command sector with a bad checksum or signature is dropped.
 
 The host leaves by stepping below cylinder 254, or by stock command 2, which
 sets the drive's cylinder without step pulses. Selecting, ejecting and inserting
 take effect when the host leaves.
+
+After stepping out, the drive stays ready until the steps have stopped for 50
+ms. Then it mounts the image again, as stock does, and is not ready for a
+moment. Stock firmware does that during the seek, which fails the seek on some
+hosts. Let the first command after leaving be retried for about a second.
 
 ## Stock status, sector 0
 

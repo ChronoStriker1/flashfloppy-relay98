@@ -1021,6 +1021,12 @@ static char *next_item(char *p, char sep)
     return p;
 }
 
+static uint16_t parse_data_rate(const char *arg)
+{
+    int rate = strtol(arg, NULL, 10);
+    return ((rate == 300) || (rate == 500)) ? rate : 250;
+}
+
 static bool_t read_ff_cfg(struct ff_cfg *new)
 {
     enum {
@@ -1351,6 +1357,16 @@ static bool_t read_ff_cfg(struct ff_cfg *new)
 
         case FFCFG_hfe_rpm:
             new->hfe_rpm = strtol(opts.arg, NULL, 10);
+            break;
+
+            /* DATA RATES */
+
+        case FFCFG_dd_rate:
+            new->dd_rate = parse_data_rate(opts.arg);
+            break;
+
+        case FFCFG_da_rate:
+            new->da_rate = parse_data_rate(opts.arg);
             break;
 
             /* MISCELLANEOUS */
@@ -2507,6 +2523,15 @@ static int run_floppy(void *_b)
         canary_check();
         assert_volume_connected();
         t_prev = t_now;
+    }
+
+    if (*pb == 0) {
+        /* The host has left Direct Access: stay ready until its seek ends. */
+        do {
+            floppy_get_track(&prev_ti);
+            delay_ms(50);
+            floppy_get_track(&ti);
+        } while (ti.cyl != prev_ti.cyl);
     }
 
     return 0;
