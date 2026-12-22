@@ -27,12 +27,24 @@ new ones.
 
 ## Settings for the PC-9821 Cu10
 
-Its controller reads double density at 300 kbps, by the measured step times.
+Its controller reads double density at 300 kbps and cannot read 250.
 
 | Option | Value | Why |
 |---|---|---|
 | `dd-rate` | `300` | 640 kB and 720 kB images are unreadable at 250 |
-| `da-rate` | `500`, or `300` | Images at 500 are proven to read on this machine. 300 suits software that uses the double-density mode |
+| `da-rate` | `500` | Read in the high-density mode, where the BIOS does not double the cylinder number. `300` also works, in the double-density mode |
+
+The disk described below settled this on the real machine on 22 December 2026,
+with stock v3.42 in the drive:
+
+| Cylinder | BIOS mode | Read | Write and read back |
+|---|---|---|---|
+| 73, as `da-rate = 500` | 90h | Yes | Yes |
+| 72, as `da-rate = 300` | 10h | Yes | Yes |
+| 70, 71, as `dd-rate = 300` | 10h | Yes | Not tried |
+| 74, as stock Direct Access | 10h | No, E0h | Not tried |
+| 1, 75, 76, as 1.2 MB images | 90h | Yes | Not tried |
+| 0, unformatted | Both | No, E0h | Not tried |
 
 ## Testing the data rates on stock firmware
 
