@@ -15,16 +15,33 @@ bootloader, stays as it is. That is what makes going back possible.
    **Check that these two are the only `.upd` files in the top folder.** Delete
    any others, such as those of 3.44. Names that start with `._`, which a Mac
    adds, do not count.
-2. Switch the PC off. Put the stick in the Gotek.
-3. Hold both Gotek buttons down, and switch the PC on while holding them.
+2. Switch the PC off. The stick must be in the Gotek.
+3. Hold both Gotek buttons down first, then switch the PC on while holding them.
 4. When the display shows `FF Update Flash`, let go of both buttons.
-5. Wait. The display shows `CRC`, `CLR` and `PRG` for a few seconds, then the
-   drive restarts by itself.
+5. Wait until the drive restarts by itself and shows the name of an image.
+6. Switch the PC off for ten seconds, then on again without touching the
+   buttons. The PC may have started without noticing the drive.
 
 Do not switch off while the display shows `CLR` or `PRG`. If it happens anyway,
 nothing is lost for good: see below.
 
-The new version shows as `r98-1` on the idle screen when no stick is inserted.
+On a 128x32 OLED the updater of v3.42 shows this. The times are estimates.
+
+| Top line | Bottom line | Meaning | Time |
+|---|---|---|---|
+| `FF Update Flash` | A version, for example `3.42` | Waits for you to let go. The version is the updater's own and stays the same | Until you let go |
+| `FF Update Flash` | `[USB]` | Looks for the stick | 1 to 3 seconds |
+| `FF Update Flash` | `[ RD]`, then `[CRC]` | Reads and checks the file | Under 1 second each |
+| `FF Update Flash` | `[CLR]` | Erases the old firmware | 1 to 3 seconds |
+| `FF Update Flash` | `[PRG]` | Writes the new firmware | 2 to 4 seconds |
+| Dark | Dark | Restarts | Under 1 second |
+| `FlashFloppy` | `r98-1 32kB` | The new firmware runs | Until the stick is read, 1 to 3 seconds |
+| The image's name | Slot and track | Done | |
+
+If it stays at `[USB]` for 30 seconds, pull the stick out and put it back.
+Nothing has been erased at that point.
+
+With no stick in the drive, the version stays on the display.
 If it shows `3.42` there, the drive has an older updater that knows only the
 `FF_Gotek` name. Nothing is lost. Put `FF_Gotek-r98-1.upd` on the stick as the
 only `.upd` file and repeat the steps.
@@ -39,7 +56,7 @@ If the drive has a knob, pressing the knob counts as both buttons.
 1. On a computer, **check again that the top folder has only those two `.upd`
    files.** Then delete `flashfloppy-r98-1.upd` and leave `FF_Gotek-3.42.upd`
    there. If a `flashfloppy-3.44.upd` is left, the drive installs 3.44 instead.
-2. Do steps 2 to 5 above again.
+2. Do steps 2 to 6 above again.
 
 Any official file from the FlashFloppy downloads page works in the same way.
 Settings and images on the stick are kept. The settings that the drive stores
