@@ -281,7 +281,8 @@ drive counts steps only while it is selected.
 To be sure that a reset or a power cycle never boots an image left selected:
 
 1. Put a small image that does nothing harmful when booted in the top folder of
-   the stick, for example `00SAFE.HDM`.
+   the stick, for example `00SAFE.HDM`. An image whose first cylinder is
+   unformatted also does, see [RELAY98.md](RELAY98.md).
 2. Set `image-on-startup = static` in FF.CFG and put its name in `INIT_A.CFG`.
 3. Select without the keep flag, and with an idle time.
 

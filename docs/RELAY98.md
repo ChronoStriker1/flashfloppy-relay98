@@ -61,6 +61,18 @@ Each sector begins with a line of text such as
 in the file. Read head 0. To test writing, write sector 0 of head 1, read it
 back, and compare. The image must not be read-only for that.
 
+With `--blank-first`, cylinder 0 is unformatted on both sides and its 16,384
+bytes are left out of the file, so nothing can boot from the disk:
+
+```sh
+python3 scripts/rate_disk.py --blank-first 00SAFE.HDM <folder>
+```
+
+Cylinder 1 is then at the start of the file, and the other cylinders keep their
+contents. Writes to cylinder 0 are dropped. The file name and tag are the same,
+but each `IMG.CFG` fits only its own file. Without the right one the drive shows
+`E31` and stays empty.
+
 A drive that reads cylinder 73 can use `da-rate = 500`, and one that reads
 cylinder 72 can use `da-rate = 300`.
 

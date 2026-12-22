@@ -57,6 +57,37 @@ static void write_sector(const struct trk *t, unsigned int head,
     image_write(track, trk_secs[i].data_cell - pre, w, nr);
 }
 
+/* Cylinder 0, unformatted: no address mark of either density, and neither a
+ * data field alone nor a whole sector written there reaches the file. */
+static void check_blank(void)
+{
+    static const uint8_t id[] = { 0, 0, 1, 3 };
+    static uint8_t w[32*1024], data[1024];
+    unsigned int head, fm;
+    uint32_t pre, nr;
+
+    ft_fw_log_clear();
+    for (head = 0; head < 2; head++) {
+        for (fm = 0; fm < 2; fm++)
+            CHECK_EQ(trk_read(head, fm), 0);
+        CHECK((trk_nr_cells >= 166666) && (trk_nr_cells < 166666 + 32));
+        memset(data, 0xe5 + head, sizeof(data));
+        nr = trk_make_field(w, FALSE, 0xfb, data, sizeof(data), &pre);
+        image_write(head, 3000, w, nr);
+        CHECK(log_has("DAM Unknown"));
+        nr = trk_make_field(w, FALSE, 0xfe, id, sizeof(id), &pre);
+        REQUIRE(!(nr & 15));
+        nr += trk_make_field(&w[nr/8], FALSE, 0xfb, data, sizeof(data), &pre);
+        image_write(head, 0, w, nr);
+        CHECK(log_has("IDAM Bad Sector: 01"));
+        CHECK(!log_has("Write "));
+        ft_fw_log_clear();
+    }
+    image_sync();
+    CHECK_EQ(drive_get("T.IMG", back, sizeof(back)), img_len);
+    CHECK_MEM(back, img, img_len);
+}
+
 static void check_disk(const struct trk *t, unsigned int nr)
 {
     unsigned int i;
@@ -103,9 +134,32 @@ TEST(imgcfg_rates)
     check_disk(trk, ARRAY_SIZE(trk));
 }
 
+TEST(imgcfg_blank_cylinder)
+{
+    static const char cfg[] =
+        "[::16384]\n"
+        "cyls = 2\nheads = 2\nsecs = 8\nbps = 1024\nrate = 500\nrpm = 360\n"
+        "tracks = 0\n secs = 0\n iam = no\n";
+    static const struct trk trk[] = {
+        { 1, 8, 3, 1, 0, 8192, 166666, 1000, 72 },
+    };
+    unsigned int i;
+
+    img_len = 16384;
+    for (i = 0; i < img_len; i++)
+        img[i] = i*7 + (i >> 9);
+    drive_reset();
+    drive_add("T.IMG", img, img_len);
+    drive_add("IMG.CFG", cfg, sizeof(cfg) - 1);
+    REQUIRE(image_mount("T.IMG") == FR_OK);
+    check_blank();
+    check_disk(trk, ARRAY_SIZE(trk));
+    check_blank();
+}
+
 TEST(rate_disk_files)
 {
-    static const struct trk trk[] = {
+    static struct trk trk[] = {
         { 0, 8, 3, 1, 0, 8192, 166666, 1000, 72 },
         { 69, 8, 3, 1, 1130496, 1138688, 166666, 1000, 72 },
         { 70, 8, 2, 1, 1146880, 1150976, 100000, 1000, 120 },
@@ -120,6 +174,7 @@ TEST(rate_disk_files)
     static char cfg[4096];
     const char *name;
     unsigned long len, cfg_len = 0;
+    unsigned int i;
 
     drive_reset();
     img_len = 0;
@@ -128,7 +183,7 @@ TEST(rate_disk_files)
         if (!strcmp(name, "IMG.CFG")) {
             REQUIRE(len < sizeof(cfg));
             memcpy(cfg, file, cfg_len = len);
-        } else if (len == 1223680) {
+        } else if ((len == 1223680) || (len == 1207296)) {
             memcpy(img, file, img_len = len);
         }
     }
@@ -137,9 +192,25 @@ TEST(rate_disk_files)
     REQUIRE(!strncmp(cfg, "[r300::", 7));
     memmove(cfg + 1, cfg + 5, strlen(cfg + 5) + 1);
     drive_add("T.IMG", img, img_len);
+    ff_cfg.host = HOST_pc98;
+    CHECK_EQ(image_mount("T.IMG"), FR_BAD_IMAGE);
+    drive_reset();
+    drive_add("T.IMG", img, img_len);
     drive_add("IMG.CFG", cfg, strlen(cfg));
     REQUIRE(image_mount("T.IMG") == FR_OK);
+    if (img_len == 1207296) {
+        check_blank();
+        trk[0].cyl = 1;
+        trk[0].off += 16384;
+        trk[0].off1 += 16384;
+        for (i = 0; i < ARRAY_SIZE(trk); i++) {
+            trk[i].off -= 16384;
+            trk[i].off1 -= 16384;
+        }
+    }
     check_disk(trk, ARRAY_SIZE(trk));
+    if (img_len == 1207296)
+        check_blank();
 }
 
 /*
