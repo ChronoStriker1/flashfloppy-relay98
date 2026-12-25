@@ -1,6 +1,6 @@
 import re, sys, collections
 def load(path):
-    fr, calls, ind = {}, collections.defaultdict(set), collections.Counter()
+    fr, calls = {}, collections.defaultdict(set)
     f = None
     for l in open(path):
         m = re.match(r'^[0-9a-f]+ <([^>]+)>:', l)
@@ -8,7 +8,6 @@ def load(path):
         if not f: continue
         p = l.rstrip('\n').split('\t')
         if len(p) < 3: continue
-        op, arg = p[2].split()[0] if p[2].split() else '', '\t'.join(p[2:])
         op = p[2].strip(); arg = p[3] if len(p) > 3 else ''
         if op.startswith(('push', 'stmdb')) and (op.startswith('push') or arg.startswith('sp!')):
             n = 0
@@ -25,11 +24,10 @@ def load(path):
         m = re.search(r'<([^>+]+)>', arg)
         if op.startswith('b') and m and m.group(1) != f and not op.startswith('blx'):
             calls[f].add(m.group(1))
-        if op.startswith('blx') or (op == 'bx' and not arg.startswith('lr')): ind[f] += 1
-    return fr, calls, ind
+    return fr, calls
 def base(n): return re.sub(r'\.(constprop|isra|part|lto_priv)\.\d+(\.\d+)?', '', n)
 def solve(path, extra):
-    fr, calls, ind = load(path)
+    fr, calls = load(path)
     by = collections.defaultdict(list)
     for f in fr: by[base(f)].append(f)
     for a, bs in extra.items():
@@ -45,18 +43,12 @@ def solve(path, extra):
                 d = depth(c, seen + (f,))
                 if d[0] > best[0]: best = d
         r = (fr[f] + best[0], ((f, fr[f]),) + best[1])
-        if not seen or True: memo[f] = r
+        memo[f] = r
         return r
-    return fr, calls, ind, by, depth
+    return fr, calls, by, depth
 if __name__ == '__main__':
     exec(open(sys.argv[2]).read())
-    fr, calls, ind, by, depth = solve(sys.argv[1], EXTRA)
-    print("indirect callers:", sorted(base(f) for f in ind if f in fr))
-    for r in ROOTS:
-        for f in by.get(r, ['?']):
-            if f == '?': print(r, 'inlined or absent'); continue
-            d, p = depth(f)
-            print(d, ' > '.join('%s:%d' % x if isinstance(x, tuple) else x for x in p))
+    fr, calls, by, depth = solve(sys.argv[1], EXTRA)
     g = lambda n: max([depth(f)[0] for f in by.get(n, [])] or [0])
     s = lambda n: max([fr[f] for f in by.get(n, [])] or [0])
     call = s('F_call_cancellable') + s('call_cancellable_fn')

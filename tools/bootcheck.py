@@ -1,16 +1,10 @@
-import sys, struct, fnmatch, os
+import binascii, fnmatch, os, struct, sys
 START, END, PAGE = 0x08008000, 0x08020000, 2048
-def crc(b, c=0xffff):
-    for x in b:
-        c ^= x << 8
-        for _ in range(8):
-            c = ((c << 1) ^ 0x1021 if c & 0x8000 else c << 1) & 0xffff
-    return c
 def program(d, off, sz):
     if sz < 1024 or sz > END - PAGE - START or sz & 3: return "E03 size %d" % sz
     img = d[off:off+sz]
     if img[-4:-2] != b"FY": return "E03 signature"
-    if crc(img): return "E04"
+    if binascii.crc_hqx(img, 0xffff): return "E04"
     sp, pc = struct.unpack_from("<II", img)
     return "OK: %d bytes, %d spare, sp %08x, entry %08x" % (sz, END-PAGE-START-sz, sp, pc)
 def check(name, d):
@@ -20,15 +14,23 @@ def check(name, d):
     if d[-4:-2] != b"FF": return "E03 footer"
     sig, off, nr = struct.unpack_from("<4sII", d)
     if sig != b"FFUP": return "E03 header"
-    if crc(d[:off + nr*12 + 4]): return "E04 header"
+    if binascii.crc_hqx(d[:off + nr*12 + 4], 0xffff): return "E04 header"
     for i in range(nr):
         model, o, l = struct.unpack_from("<B3xII", d, off + i*12)
         if model == 1: return program(d, o, l)
     return "E03 no entry"
+ok = True
 for p in sys.argv[1:]:
     d = open(p, "rb").read()
-    print(check(p, d), os.path.basename(p))
+    r = check(p, d)
+    print(r, os.path.basename(p))
+    if not r.startswith("OK:"):
+        ok = False
 d = bytearray(open(sys.argv[1], "rb").read())
 if len(d) > 5000:
     d[5000] ^= 1
-    print(check(sys.argv[1], bytes(d)), "(one bit changed)")
+    r = check(sys.argv[1], bytes(d))
+    print(r, "(one bit changed)")
+    if r != "E04":
+        ok = False
+sys.exit(0 if ok else 1)

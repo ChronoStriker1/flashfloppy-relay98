@@ -10,4 +10,3 @@ EXTRA={'call_cancellable_fn':[],
  'disk_ioctl':['usb_disk_ioctl'],'disk_initialize':['usb_disk_initialize'],
  'USBH_MSC_Handle':['USBH_USR_UserApplication'],
  'USBH_Process':['USBH_MSC_InterfaceInit','USBH_MSC_ClassRequest','USBH_MSC_Handle','USBH_MSC_InterfaceDeInit','USBH_USR_ManufacturerString']}
-ROOTS=['EXC_reset','floppy_main','run_floppy','host_run_empty','eject_menu','menu_wait_button','confirm','handle_errors','call_cancellable_fn','image_paste','display_error']
