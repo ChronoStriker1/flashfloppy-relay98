@@ -52,6 +52,11 @@ void ft_register(const char *name, void (*fn)(void))
     nr_tests++;
 }
 
+int ft_has_env(const char *env)
+{
+    return getenv(env) != NULL;
+}
+
 const char *ft_next_file(const char *env, void *buf, unsigned long max,
                          unsigned long *len)
 {
@@ -61,14 +66,19 @@ const char *ft_next_file(const char *env, void *buf, unsigned long max,
     struct dirent *ent;
     FILE *f;
 
-    if ((top == NULL) || ((dir == NULL) && ((dir = opendir(top)) == NULL)))
+    if (top == NULL)
         return NULL;
+    if ((dir == NULL) && ((dir = opendir(top)) == NULL))
+        ft_abort(__FILE__, __LINE__, "cannot open %s", top);
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.')
             continue;
         snprintf(path, sizeof(path), "%s/%s", top, ent->d_name);
-        if ((f = fopen(path, "rb")) == NULL)
-            continue;
+        if ((f = fopen(path, "rb")) == NULL) {
+            closedir(dir);
+            dir = NULL;
+            ft_abort(__FILE__, __LINE__, "cannot open %s", path);
+        }
         *len = fread(buf, 1, max, f);
         fclose(f);
         return ent->d_name;

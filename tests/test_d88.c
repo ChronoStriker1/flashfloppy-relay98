@@ -32,23 +32,6 @@ struct sec {
     uint8_t fill;
 };
 
-static uint32_t get16(const uint8_t *p)
-{
-    return p[0] | (p[1] << 8);
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-    return get16(p) | (get16(p + 2) << 16);
-}
-
-static void put32(uint8_t *p, uint32_t v)
-{
-    unsigned int i;
-    for (i = 0; i < 4; i++)
-        p[i] = v >> (8*i);
-}
-
 static void d88_begin(uint8_t media)
 {
     memset(d88, 0, sizeof(d88));
@@ -195,8 +178,6 @@ TEST(d88_2dd)
  * at 300 kbit/s hold as many cells as those of 1/5 s at 250 kbit/s. */
 TEST(d88_2dd_360)
 {
-    static const uint8_t clk[] = { 72 * 500 / 300 };
-
     d88_begin(MEDIA_2DD);
     plain_track(0, FALSE, 16, 1);
     plain_track(1, FALSE, 9, 2);
@@ -207,7 +188,7 @@ TEST(d88_2dd_360)
     REQUIRE(image_mount("T.D88") == FR_OK);
     check_track(0, FALSE, 16, 1, 0, DD_300);
     CHECK_EQ(im->stk_per_rev, stk_ms(200) * 5 / 6);
-    CHECK_EQ(im->write_bc_ticks, clk[0]);
+    CHECK_EQ(im->write_bc_ticks, 120);
     check_track(1, FALSE, 9, 2, 1, DD_300);
 }
 
@@ -443,10 +424,7 @@ TEST(d88_write_short)
     REQUIRE(d88_mount() == FR_OK);
     REQUIRE(trk_read(0, FALSE) == 2);
     write_sector(0, FALSE, 0, HDR + 16, 0x77);
-    put32(&d88[0x20], HDR);
     memcpy(&d88[HDR + 16 + 256], keep, 128);
-    d88_track(0, s, 0);
-    put32(&d88[0x20], HDR);
     d88_len = HDR + 16 + 384;
     image_sync();
     CHECK_EQ(drive_get("T.D88", back, sizeof(back)), HDR + 16+384 + 16+256);

@@ -39,6 +39,7 @@ void ft_fw_log_clear(void);
  * into @buf: returns its name, or NULL after the last, or if @env is unset. */
 const char *ft_next_file(const char *env, void *buf, unsigned long max,
                          unsigned long *len);
+int ft_has_env(const char *env);
 
 #define TEST(name)                                                  \
     static void ft_test_##name(void);                               \

@@ -16,23 +16,6 @@ static uint8_t trk[9][512];
 static uint8_t file[200*1024], back[200*1024];
 static uint16_t tag;
 
-static uint32_t get16(const uint8_t *p)
-{
-    return p[0] | (p[1] << 8);
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-    return get16(p) | (get16(p + 2) << 16);
-}
-
-static void put32(uint8_t *p, uint32_t v)
-{
-    unsigned int i;
-    for (i = 0; i < 4; i++)
-        p[i] = v >> (8*i);
-}
-
 static void da_read(void)
 {
     unsigned int i;

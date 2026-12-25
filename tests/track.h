@@ -11,7 +11,23 @@
 #include "harness.h"
 
 #define TRK_MAX_SECS 72
-#define TRK_MAX_DATA 16384
+
+static inline uint32_t get16(const uint8_t *p)
+{
+    return p[0] | (p[1] << 8);
+}
+
+static inline uint32_t get32(const uint8_t *p)
+{
+    return get16(p) | (get16(p + 2) << 16);
+}
+
+static inline void put32(uint8_t *p, uint32_t v)
+{
+    unsigned int i;
+    for (i = 0; i < 4; i++)
+        p[i] = v >> (8*i);
+}
 
 struct trk_sector {
     uint8_t c, h, r, n;

@@ -176,6 +176,8 @@ TEST(rate_disk_files)
     unsigned long len, cfg_len = 0;
     unsigned int i;
 
+    if (!ft_has_env("RATE_DIR"))
+        return;
     drive_reset();
     img_len = 0;
     while ((name = ft_next_file("RATE_DIR", file, sizeof(file), &len))
@@ -187,8 +189,7 @@ TEST(rate_disk_files)
             memcpy(img, file, img_len = len);
         }
     }
-    if (!cfg_len || !img_len)
-        return;
+    REQUIRE(cfg_len && img_len);
     REQUIRE(!strncmp(cfg, "[r300::", 7));
     memmove(cfg + 1, cfg + 5, strlen(cfg + 5) + 1);
     drive_add("T.IMG", img, img_len);
