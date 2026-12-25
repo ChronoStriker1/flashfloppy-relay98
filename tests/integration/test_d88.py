@@ -34,9 +34,7 @@ class D88(fr.Case, unittest.TestCase):
         r = fr.run("ffemu", commands, files={"T.D88": data},
                    settings=["display = hd44780-20x4"],
                    flash=["display-type = lcd-20x04"])
-        self.assertEqual(r.returncode, 0, r.report())
-        for w in r.waits():
-            self.assertTrue(w[2], r.report())
+        self.assertWaits(r, sum(c.startswith("wait ") for c in commands))
         return r
 
     def test_mount(self):

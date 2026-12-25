@@ -34,8 +34,8 @@ def stock(cmd, params=b""):
 LEAVE = stock(2, bytes(2)) + ["sleep 200"]
 
 
-def ext(cmd, path="", flags=0, a0=0, a1=0, a2=0, tag=1):
-    return write(0, SIG + struct.pack("<BBHIII", cmd, flags, tag, a0, a1, a2)
+def ext(cmd, path="", flags=0, a0=0, a1=0, a2=0):
+    return write(0, SIG + struct.pack("<BBHIII", cmd, flags, 1, a0, a1, a2)
                  + path.encode() + b"\0") + READ
 
 
@@ -55,10 +55,9 @@ class Status:
 
 class DirectAccess(fr.Case, unittest.TestCase):
 
-    def run_da(self, commands, files=FILES, settings=LCD, flash=LCD_FLASH,
-               **kw):
+    def run_da(self, commands, files=FILES, settings=LCD, flash=LCD_FLASH):
         r = fr.run("ffemu", commands, settings=settings, flash=flash,
-                   files=files, **kw)
+                   files=files)
         self.assertEqual(r.returncode, 0, r.report())
         for w in r.waits():
             self.assertTrue(w[2], "wait %s %s timed out\n%s" % (
@@ -232,8 +231,7 @@ class DirectAccess(fr.Case, unittest.TestCase):
         r, _ = self.run_da(
             MOUNTED + ENTER + select("/M.HDM", flags=1) + LEAVE
             + ["wait 5000 log Name: 'M'", "sleep 300", "key reset",
-               "wait 10000 log Name: 'A'", "sleep 300"]
-            + LEAVE[:0] + ["sleep 100"], files=files)
+               "wait 10000 log Name: 'A'", "sleep 300"], files=files)
         r, _ = self.run_da(
             MOUNTED + ENTER + select("/M.HDM", flags=1) + LEAVE
             + ["wait 5000 log Name: 'M'", "sleep 300"]
