@@ -28,5 +28,7 @@ def check(name, d):
 for p in sys.argv[1:]:
     d = open(p, "rb").read()
     print(check(p, d), os.path.basename(p))
-d = bytearray(open(sys.argv[1], "rb").read()); d[5000] ^= 1
-print(check(sys.argv[1], bytes(d)), "(one bit changed)")
+d = bytearray(open(sys.argv[1], "rb").read())
+if len(d) > 5000:
+    d[5000] ^= 1
+    print(check(sys.argv[1], bytes(d)), "(one bit changed)")
