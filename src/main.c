@@ -1923,8 +1923,10 @@ uint8_t da_host_select(struct da_scratch *s, char *path, uint8_t flags,
                        uint16_t idle_secs)
 {
     char *name = path + 1, *next, *out = (char *)s->window;
+    char *end = out + sizeof(s->window) - 4;
     uint32_t cdir = fatfs.cdir;
     unsigned int depth;
+    size_t len;
     FRESULT fr;
     UINT nr;
 
@@ -1944,7 +1946,10 @@ uint8_t da_host_select(struct da_scratch *s, char *path, uint8_t flags,
             return DA_RES_name;
         if (depth > ARRAY_SIZE(cfg.stack))
             return FR_PATH_TOO_DEEP;
-        out += snprintf(out, FF_MAX_LFN + 2, "%s%s", s->info.fname,
+        len = strlen(s->info.fname) + (next != NULL);
+        if (len > (size_t)(end - out))
+            return FR_PATH_TOO_DEEP;
+        out += snprintf(out, len + 1, "%s%s", s->info.fname,
                         next ? "/" : "");
         if (next == NULL)
             break;
