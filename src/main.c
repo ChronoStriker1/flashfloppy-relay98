@@ -1021,10 +1021,10 @@ static char *next_item(char *p, char sep)
     return p;
 }
 
-static uint16_t parse_data_rate(const char *arg)
+static uint16_t parse_data_rate(const char *arg, bool_t allow_hd)
 {
     int rate = strtol(arg, NULL, 10);
-    return ((rate == 300) || (rate == 500)) ? rate : 250;
+    return ((rate == 300) || (allow_hd && (rate == 500))) ? rate : 250;
 }
 
 static bool_t read_ff_cfg(struct ff_cfg *new)
@@ -1362,11 +1362,11 @@ static bool_t read_ff_cfg(struct ff_cfg *new)
             /* DATA RATES */
 
         case FFCFG_dd_rate:
-            new->dd_rate = parse_data_rate(opts.arg);
+            new->dd_rate = parse_data_rate(opts.arg, FALSE);
             break;
 
         case FFCFG_da_rate:
-            new->da_rate = parse_data_rate(opts.arg);
+            new->da_rate = parse_data_rate(opts.arg, TRUE);
             break;
 
             /* MISCELLANEOUS */
