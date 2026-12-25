@@ -28,8 +28,13 @@ stick() {
 bad=0
 check() {
   echo "== $1"; mdir -b -i "$T/s.img" ::/ | grep -i '\.upd$' | sed 's/^/  stick: /' || true
-  "$T/updater" "$T/s.img" "$T/flash" > "$T/log"; cat "$T/log"; ok=1
-  if [ "$2" = - ]; then
+  ok=1; rc=0
+  "$T/updater" "$T/s.img" "$T/flash" > "$T/log" || rc=$?
+  cat "$T/log"
+  if [ "$rc" -ne 0 ]; then
+    echo "  updater exited $rc"
+    ok=0
+  elif [ "$2" = - ]; then
     grep -q '\[E' "$T/log" && ok=0
     cmp -s -n "$(stat -c %s "$3")" "$3" "$T/flash" || ok=0
   else
